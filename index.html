@@ -4398,6 +4398,38 @@ const stainMap = new THREE.CanvasTexture(stainAlpha());
    hat ihr eigenes Raster, und die Unebenheit soll fein sein, nicht so
    grob wie das Tapetenmuster. */
 const RAUHFASER = faserNormal(512, 5200, 9.5, 0.22, 4.2, 2.8*2.2, 2.15*2.2);
+/* ---------- Haut ----------
+   Sie war bisher ein reines Schwarz, das kein Licht annimmt: eine flache
+   Scherenschnitt-Silhouette, egal wie man hinleuchtet. Das ist genau
+   das Gegenteil von dem, was eine Taschenlampe leisten soll — man will
+   sehen, was man da anleuchtet, und erst dann wirklich erschrecken.
+   Also eine Haut: fleckig, feucht, mit Adern und einer Körnung, die im
+   Streiflicht steht. Dunkel bleibt sie trotzdem; aus der Entfernung ist
+   es weiter eine Silhouette. */
+function hautTex(){
+  const s = 512, c = cv(s,s), x = c.getContext('2d');
+  x.fillStyle = '#4a4038'; x.fillRect(0,0,s,s);
+  blobs(x, s, s, 70, 'rgba(26,21,18,0.55)', 14, 90);
+  blobs(x, s, s, 45, 'rgba(104,88,76,0.20)', 10, 46);
+  /* Adern: dünne, verzweigte Linien dicht unter der Oberfläche. */
+  x.lineCap = 'round';
+  for(let i=0;i<120;i++){
+    let px = Math.random()*s, py = Math.random()*s, a = Math.random()*6.28;
+    x.strokeStyle = 'rgba(30,22,24,' + (0.10 + Math.random()*0.18) + ')';
+    x.lineWidth = 0.6 + Math.random()*1.5;
+    x.beginPath(); x.moveTo(px, py);
+    for(let k=0;k<7;k++){
+      a += (Math.random()-0.5)*1.1;
+      px += Math.cos(a)*9; py += Math.sin(a)*9;
+      x.lineTo(px, py);
+    }
+    x.stroke();
+  }
+  grain(x, s, s, 20);
+  return c;
+}
+const HAUT_FARBE = fromCanvas(hautTex(), 1, 1);
+const HAUT_NORMAL = faserNormal(512, 2600, 16, 0.30, 5.5, 2, 2);
 const FLOR      = faserNormal(512, 13000, 5.0, 0.20, 4.6, G*3*1.6, G*3*1.6);
 
 /* Wie stark ein Material die Umgebung annimmt. In einem Haus ohne Strom
@@ -4456,6 +4488,11 @@ const MAT = {
   rad:   new THREE.MeshStandardMaterial({ color:0xc9c2a4, roughness:0.6, metalness:0.3 }),
   plug:  new THREE.MeshStandardMaterial({ color:0xd8d2b4, roughness:0.6, metalness:0 }),
   black: new THREE.MeshBasicMaterial({ color:0x000000, fog:false }),
+  /* Was man anleuchtet, soll man auch sehen. */
+  haut:  new THREE.MeshStandardMaterial({ map:HAUT_FARBE, color:0x6a6058,
+                                          normalMap:HAUT_NORMAL,
+                                          normalScale:new THREE.Vector2(1.1, 1.1),
+                                          roughness:0.52, metalness:0.0 }),
   dark:  new THREE.MeshBasicMaterial({ color:0x070605, fog:false }),
   tapeBody: new THREE.MeshStandardMaterial({ color:0x1a1712, roughness:0.55, metalness:0.1 }),
   tapeLbl:  new THREE.MeshStandardMaterial({ map:fromCanvas(labelTex(),1,1), roughness:0.7, metalness:0 }),
@@ -4474,6 +4511,29 @@ const MAT = {
 for(const m of Object.values(MAT)){
   if(m && m.isMeshStandardMaterial) m.envMapIntensity = UMG;
 }
+
+/* ---------- Streuung an der Kante ----------
+   Leuchtet man eine Wand an, bleibt die Seitenfläche daneben stockdunkel:
+   sie steht quer zum Licht, also trifft sie nichts. In einem echten Raum
+   ist das nicht so — die angeleuchtete Fläche wirft zurück, und die
+   Nachbarfläche bekommt davon einen Rest ab. Das vollständig zu rechnen
+   heißt globale Beleuchtung und ist auf einem Handy nicht zu bezahlen.
+   Billig und erstaunlich treffend ist, den Abfall zum Streifwinkel hin
+   zu dehnen: Flächen bis weit über neunzig Grad bekommen noch einen
+   kleinen Anteil. Es wird dadurch nicht alles hell — nur die Kante
+   daneben hört auf, ein schwarzes Loch zu sein. */
+function mitStreuung(mat, wrap){
+  const w = wrap.toFixed(2);
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      'float dotNL = saturate( dot( geometry.normal, directLight.direction ) );',
+      'float dotNL = max( ( dot( geometry.normal, directLight.direction ) + ' + w +
+        ' ) / ( 1.0 + ' + w + ' ), 0.0 );');
+  };
+  mat.customProgramCacheKey = () => 'streuung' + w;
+}
+for(const n of ['wall', 'wall2', 'floor', 'ceil', 'base', 'haut', 'chair', 'door', 'slat'])
+  if(MAT[n]) mitStreuung(MAT[n], 0.42);
 MAT.floor.envMapIntensity = UMG*0.8;
 
 const TUBECOL = new THREE.Color(2.15, 1.98, 1.6);
@@ -5452,7 +5512,7 @@ function battMesh(){
 /* ======================== 7  Die Gestalt ======================== */
 
 function fallbackMonster(){
-  const g=new THREE.Group(), D=MAT.black;
+  const g=new THREE.Group(), D=MAT.haut;
   const put=(w,h,d,y)=>{ const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),D); m.position.y=y; g.add(m); return m; };
   put(.52,1.25,.30, 1.75); put(.40,.34,.30, 1.02); put(.16,.30,.16, 2.50); put(.30,.40,.30, 2.78);
   const limb=(w,h,px,py)=>{ const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,w),D);
@@ -5493,7 +5553,11 @@ scene.add(MON.group);
     m.scale.setScalar(MON.height / (sz.y || 1));
     box.setFromObject(m);
     m.position.y = -box.min.y;
-    m.traverse(o => { if(o.isMesh){ o.material = MAT.black; o.frustumCulled = false; o.castShadow = false; } });
+    /* Und sie wirft einen Schatten. Das ist in einem Spiel mit einer
+       Taschenlampe die halbe Miete: man sieht ihn an der Wand, bevor man
+       sie selbst sieht. */
+    m.traverse(o => { if(o.isMesh){ o.material = MAT.haut; o.frustumCulled = false;
+                                    o.castShadow = quality.shadows; } });
     MON.group.remove(fb);
     MON.group.add(m);
     MON.body = m;
@@ -7060,7 +7124,7 @@ window.FT = {
     }
     if(best){ S.pos.x = best[0]; S.pos.z = best[1]; }
   },
-  S, IN, MUSIC, SND,
+  S, IN, MUSIC, SND, MON,
 };
 </script>
 
