@@ -21,9 +21,9 @@
 
 const PARAMS = new URLSearchParams(location.search);
 const QUALITY = {
-  low:  { renderH:320, lights:4, shadows:false, dust:260,  aniso:1, fixtures:0.55 },
-  mid:  { renderH:432, lights:6, shadows:false, dust:650,  aniso:4, fixtures:0.8  },
-  high: { renderH:600, lights:8, shadows:true,  dust:1200, aniso:8, fixtures:1.0  }
+  low:  { renderH:320, lights:7,  shadows:false, dust:260,  aniso:1, fixtures:0.55 },
+  mid:  { renderH:432, lights:11, shadows:false, dust:650,  aniso:4, fixtures:0.8  },
+  high: { renderH:600, lights:14, shadows:true,  dust:1200, aniso:8, fixtures:1.0  }
 };
 const IS_TOUCH = matchMedia('(hover: none)').matches || 'ontouchstart' in window;
 
@@ -55,12 +55,13 @@ const CFG = {
   monCone:    Math.cos(1.28),   // ~147° Sichtfeld
 
   drainIdle:  0.030,  // Akku %/s
+  drainLampe: 0.085,  // die Lampe kostet ständig etwas, die Nachtsicht mehr
   drainNv:    0.62,
   batteryGain: 26,
 
-  exposure:   0.66,
-  lightPower: 5.2,
-  fog:        0.038,
+  exposure:   0.86,
+  lightPower: 22,
+  fog:        0.030,
   vhs:        0.42,
   yellow:     PARAMS.has('yellow') ? +PARAMS.get('yellow') : 1.0,   // Gelbstich, 0 = aus, 1 = voll
   lens:       0.34
@@ -114,7 +115,14 @@ const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias:false, powerPreference:'high-performance' });
 renderer.setPixelRatio(1);
 renderer.outputEncoding = THREE.sRGBEncoding;
-renderer.toneMapping = THREE.LinearToneMapping;
+/* Licht soll sich wie Licht verhalten. Ohne das hier rechnet three mit
+   einem linearen Abfall bis zur eingestellten Reichweite — daraus wird ein
+   Fleck mit Rand, kein Licht. Damit fällt es mit dem Quadrat der
+   Entfernung ab: nah sehr hell, dann schnell weniger, und weit draußen
+   immer noch ein Rest, der den Raum lesbar hält. Die Stärken stehen
+   danach in Watt und Candela, nicht mehr in Hausnummern. */
+renderer.physicallyCorrectLights = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = CFG.exposure;
 renderer.shadowMap.enabled = quality.shadows;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -230,12 +238,15 @@ const floorMap = fromFile(A('assets/floor.jpg'), G*4, G*4);
 const stainMap = new THREE.CanvasTexture(stainAlpha());
 
 const MAT = {
-  wall:  new THREE.MeshStandardMaterial({ map:wallMap, roughness:0.94, metalness:0,
+  wall:  new THREE.MeshStandardMaterial({ map:wallMap, roughness:0.86, metalness:0,
                                           bumpMap:wallMap, bumpScale:0.006 }),
   wall2: new THREE.MeshStandardMaterial({ map:wall2Map, roughness:0.93, metalness:0 }),
-  floor: new THREE.MeshStandardMaterial({ map:floorMap, roughness:0.99, metalness:0,
+  /* Gewischter Hartboden, kein Teppich: er wirft das Licht zurück und
+     zieht jede Leuchte als langen Streifen in die Tiefe. Auf den
+     Vorbildern macht das die halbe Stimmung aus. */
+  floor: new THREE.MeshStandardMaterial({ map:floorMap, roughness:0.42, metalness:0.04,
                                           color:0xc3b988, bumpMap:floorMap, bumpScale:0.03 }),
-  ceil:  new THREE.MeshStandardMaterial({ map:ceilMap, roughness:0.96, metalness:0,
+  ceil:  new THREE.MeshStandardMaterial({ map:ceilMap, roughness:0.88, metalness:0,
                                           emissive:0x121009, emissiveMap:ceilMap }),
   base:  new THREE.MeshStandardMaterial({ color:0xd8cd8e, roughness:0.55, metalness:0.05 }),
   hous:  new THREE.MeshStandardMaterial({ color:0xb3ad90, roughness:0.5, metalness:0.25 }),
@@ -520,6 +531,43 @@ function buildBoxes(){
     }
   }
 }
+/* ---------- Blende ----------
+   Ein Camcorder stellt sich auf das ein, was vor ihm liegt. Steht man
+   dicht vor einer Wand, macht er zu; sieht man in eine leere Halle, macht
+   er auf. Ohne das brennt jede nahe Fläche aus, und aus einer Handlampe
+   wird ein Suchscheinwerfer.
+   Gemessen wird nicht das fertige Bild — es vom Grafikspeicher
+   zurückzulesen hielte jeden Takt an —, sondern die Entfernung zu dem,
+   was der Kegel trifft. Dieselbe Auskunft, nur billig. */
+function freiBei(x, z){
+  const cx = clamp(Math.floor(x/CS), 0, G-1), cz = clamp(Math.floor(z/CS), 0, G-1);
+  const l = BGRID[idx(cx,cz)];
+  if(!l) return true;
+  for(const b of l)
+    if(Math.abs(x-b.x) < b.hx && Math.abs(z-b.z) < b.hz) return false;
+  return true;
+}
+const _blickRi = new THREE.Vector3();
+let BLENDE = 1;
+let SICHTWEITE = 15;   // wie weit es vor der Linse weitergeht
+function blendeSchritt(dt){
+  camera.getWorldDirection(_blickRi);
+  const l = Math.hypot(_blickRi.x, _blickRi.z) || 1;
+  const dx = _blickRi.x/l, dz = _blickRi.z/l;
+  let d = 15;
+  for(let t = 0.6; t <= 15; t += 0.4){
+    if(!freiBei(S.pos.x + dx*t, S.pos.z + dz*t)){ d = t; break; }
+  }
+  SICHTWEITE = d;
+  /* Bezug sind gut vier Meter — so weit steht in diesem Haus meistens die
+     nächste Wand. Die Blende zieht träge nach, wie eine echte. */
+  /* Ganz dicht an einer Wand macht eine echte Kamera weit zu — sonst ist
+     das Bild nur noch eine weiße Fläche. Deshalb reicht die Automatik
+     tief hinunter. */
+  const ziel = clamp(Math.pow(d/4.4, 1.3), 0.17, 1.55);
+  BLENDE += (ziel - BLENDE) * Math.min(dt*1.9, 1);
+}
+
 /* Schiebt einen Kreis aus allen Klötzen heraus, die er berührt. */
 const _near = [];
 function resolveCircle(px, pz, r){
@@ -616,13 +664,27 @@ const panHous  = new THREE.BoxGeometry(1.3, 0.09, 0.72);
 const fixtures = [];
 const housT = [], housP = [];
 
-// drei Bereiche, in denen das Licht ganz ausgefallen ist
-const DARKZONES = [];
-for(let i=0;i<3;i++){
-  const c = pick(FREE);
-  DARKZONES.push({ x:(c%G)*CS+CS/2, z:((c/G)|0)*CS+CS/2, r:8.5+rnd()*4 });
+/* Auf dieser Etage ist der Strom weg. Es brennt nicht mehr das Licht mit
+   ein paar dunklen Flecken darin, sondern umgekehrt: fast alles ist tot,
+   und ein paar wenige Inseln hängen noch an einer Leitung. Nach denen
+   läuft man, und zwischen ihnen hat man nur die Lampe am Gerät. */
+const LICHTINSELN = [];
+{
+  /* Keine Insel in der Nähe des Starts. Man soll im Dunkeln anfangen und
+     das Licht erst in der Ferne sehen — so steht es auch auf dem Vorbild:
+     eine schwarze Halle, und ganz hinten ein heller Durchgang. */
+  const st = cellCenter(startCell, 0);
+  for(let i=0, schutz=0; i<6 && schutz<400; schutz++){
+    const c = pick(FREE);
+    const x = (c%G)*CS+CS/2, z = ((c/G)|0)*CS+CS/2;
+    if(Math.hypot(x-st.x, z-st.z) < 26) continue;
+    LICHTINSELN.push({ x, z, r:7.5+rnd()*5.5 });
+    i++;
+  }
 }
-const inDark = (x,z) => DARKZONES.some(d => (x-d.x)**2 + (z-d.z)**2 < d.r*d.r);
+const imLicht = (x,z) => LICHTINSELN.some(d => (x-d.x)**2 + (z-d.z)**2 < d.r*d.r);
+/* Außerhalb der Inseln glimmt nur noch ganz selten eine Röhre vor sich hin. */
+const inDark = (x,z) => !imLicht(x,z) && rnd() > 0.045;
 
 function addFixture(geo, hg, cx, cz, rot){
   const m = new THREE.Mesh(geo, MAT.tube.clone());
@@ -636,6 +698,13 @@ function addFixture(geo, hg, cx, cz, rot){
 }
 for(let y=0;y<G;y++) for(let x=0;x<G;x++){
   const cx = x*CS+CS/2, cz = y*CS+CS/2;
+  if(imLicht(cx, cz)){
+    /* Hier liegt die Leitung noch an. Dann hängt auch in jedem Feld eine
+       Röhre, und der ganze Bereich steht im Licht — von weitem sieht man
+       ein leuchtendes Stück Halle und läuft darauf zu. */
+    addFixture(tubeGeo, housT, cx, cz, (x+y) % 2 ? 0 : Math.PI/2);
+    continue;
+  }
   if(y % 3 === 1){ if(rnd() <= quality.fixtures) addFixture(tubeGeo, housT, cx, cz, 0); }
   else if((x+y) % 5 === 0 && rnd()<0.8) addFixture(panelGeo, housP, cx, cz, rnd()<0.5?0:Math.PI/2);
 }
@@ -659,19 +728,84 @@ for(let i=0;i<Math.round(G*G/26);i++){
 /* ---------- Licht ---------- */
 const rig = [];
 for(let i=0;i<quality.lights;i++){
-  const pl = new THREE.PointLight(0xffd894, 0, 14, 2);
+  const pl = new THREE.PointLight(0xffd894, 0, 0, 2);
   if(quality.shadows && i<1){
     pl.castShadow=true; pl.shadow.mapSize.set(512,512);
     pl.shadow.bias=-0.005; pl.shadow.camera.near=0.4; pl.shadow.camera.far=13;
   }
   scene.add(pl); rig.push(pl);
 }
-scene.add(new THREE.HemisphereLight(0xffe0a4, 0x2a2109, 0.035));
-scene.add(new THREE.AmbientLight(0x050403, 1.0));
+/* Fast nichts. Was man sieht, sieht man, weil man hinleuchtet. */
+/* Kein Raum ist wirklich schwarz. Auch ohne Lampe wirft jede Fläche
+   zurück, was sie abbekommt, und davon bleibt immer ein Rest in der Luft.
+   Genau das macht den Unterschied zwischen einer dunklen Halle und einem
+   schwarzen Bild mit einem Fleck darin: man liest den Raum noch, man sieht
+   die Pfeiler und das Raster der Decke — nur eben kaum. */
+/* So viel, dass der Raum nicht schwarz ist — und so wenig, dass ein
+   beleuchteter Bereich am Ende der Halle noch als Licht auffällt. Zu viel
+   davon und alles wird gleich hell: dann gibt es keine Dunkelheit mehr,
+   auf die das Licht treffen könnte. */
+scene.add(new THREE.HemisphereLight(0x59606b, 0x1b1813, 0.11));
+scene.add(new THREE.AmbientLight(0x2b2d33, 0.045));
 
 // Nachtsicht-Aufheller am Camcorder
-const nvLight = new THREE.PointLight(0xcfe4ff, 0, 15, 1.8);
+const nvLight = new THREE.PointLight(0xcfe4ff, 0, 0, 2);
 scene.add(nvLight);
+
+/* ---------- Die Lampe am Gerät ----------
+   Seit der Strom weg ist, ist sie das Licht. Sie sitzt nicht in der Mitte,
+   sondern etwas rechts unter der Linse — deshalb wandert der Kegel beim
+   Gehen ein Stück gegen die Blickrichtung, und man sieht die eigene Hand
+   im Bild arbeiten, ohne dass eine Hand zu sehen wäre. */
+/* Kein Kreis auf einer Wand. Der Winkel ist so weit, dass der Rand aus
+   dem Bild läuft, und der Saum geht über den ganzen Kegel — man sieht
+   keine Kante, sondern nur, dass es nach außen hin weniger wird.
+   Reichweite 0 heißt unbegrenzt; den Abfall besorgt das Quadratgesetz. */
+const LAMPE = new THREE.SpotLight(0xf6efe0, 24, 0, 1.02, 1.0, 2);
+LAMPE.castShadow = quality.shadows;
+if(quality.shadows){
+  LAMPE.shadow.mapSize.set(1024, 1024);
+  LAMPE.shadow.camera.near = 0.3; LAMPE.shadow.camera.far = 32;
+  LAMPE.shadow.bias = -0.0014;
+}
+scene.add(LAMPE); scene.add(LAMPE.target);
+/* Jede Lampe streut auch zur Seite — ohne das steht man in einem
+   schwarzen Loch mit einem Scheinwerfer in der Hand. */
+const NAHLICHT = new THREE.PointLight(0xe8e0cc, 2.3, 0, 2);
+scene.add(NAHLICHT);
+/* Ein müder Kontakt: alle paar Sekunden setzt sie kurz aus. */
+const LAMPENZUSTAND = { flacker: 1, naechster: 7 + Math.random()*14, dauer: 0 };
+const _lRicht = new THREE.Vector3(), _lRechts = new THREE.Vector3(), _lPos = new THREE.Vector3();
+function lampeSchritt(dt, leer){
+  LAMPENZUSTAND.naechster -= dt;
+  if(LAMPENZUSTAND.dauer > 0){
+    LAMPENZUSTAND.dauer -= dt;
+    LAMPENZUSTAND.flacker = 0.16 + Math.random()*0.8;
+    if(LAMPENZUSTAND.dauer <= 0) LAMPENZUSTAND.flacker = 1;
+  } else if(LAMPENZUSTAND.naechster <= 0){
+    LAMPENZUSTAND.naechster = 10 + Math.random()*24;
+    LAMPENZUSTAND.dauer = 0.15 + Math.random()*0.5;
+  }
+  camera.getWorldDirection(_lRicht);
+  _lRechts.set(Math.cos(S.yaw), 0, -Math.sin(S.yaw));
+  _lPos.copy(camera.position)
+    .addScaledVector(_lRechts, 0.16)
+    .addScaledVector(_lRicht, 0.10);
+  _lPos.y -= 0.12;
+  LAMPE.position.copy(_lPos);
+  LAMPE.target.position.copy(_lPos).addScaledVector(_lRicht, 10);
+  LAMPE.target.updateMatrixWorld();
+  NAHLICHT.position.copy(camera.position);
+  /* Leerer Akku heißt: kein Licht mehr. Dann bleibt nur die Nachtsicht,
+     und wenn die auch aus ist, bleibt gar nichts. */
+  /* Dicht vor einer Fläche nimmt sie sich zurück. Volle Leistung auf eine
+     Wand in sechzig Zentimetern ergibt eine weiße Scheibe und sonst
+     nichts — das kann auch keine Blende mehr auffangen. */
+  const nah = clamp(SICHTWEITE/2.6, 0.30, 1);
+  const k = (leer ? 0 : LAMPENZUSTAND.flacker) * nah;
+  LAMPE.intensity = 24 * k;
+  NAHLICHT.intensity = 2.3 * k;
+}
 
 let sortT = 0;
 function updateLights(dt, t, danger){
@@ -1240,16 +1374,28 @@ const postMat = new THREE.ShaderMaterial({
     uTime:{value:0}, uGlitch:{value:0.06}, uStatic:{value:0}, uFade:{value:0},
     uRed:{value:0}, uNv:{value:0}, uVhs:{value:CFG.vhs}, uLens:{value:CFG.lens},
     uYellow:{value:CFG.yellow},
-    uRes:{value:new THREE.Vector2(RT_W,RT_H)}
+    uRes:{value:new THREE.Vector2(RT_W,RT_H)},
+    // Das Korn gehört auf den Bildschirm, nicht in den Bildspeicher: sonst
+    // wird jedes Korn beim Hochskalieren zum Klotz.
+    uAus:{value:new THREE.Vector2(RT_W,RT_H)}
   },
   vertexShader:'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
   fragmentShader:[
     'uniform sampler2D tDiffuse, tHud;',
     'uniform float uTime,uGlitch,uStatic,uFade,uRed,uNv,uVhs,uLens,uYellow;',
-    'uniform vec2 uRes;',
+    'uniform vec2 uRes, uAus;',
     'varying vec2 vUv;',
     'float rand(vec2 c){ return fract(sin(dot(c,vec2(12.9898,78.233)))*43758.5453); }',
-    'vec3 hi(vec2 p){ return max(texture2D(tDiffuse, clamp(p,0.002,0.998)).rgb - 0.80, 0.0); }',
+    // Weiches Rauschen: zwischen den Stützstellen wird überblendet. Hartes
+    // Punktrauschen sieht aus wie ein Fehler im Bildspeicher, nicht wie Korn.
+    'float weich(vec2 p){',
+    '  vec2 i = floor(p), f = fract(p);',
+    '  f = f*f*(3.0-2.0*f);',
+    '  float a = rand(i), b = rand(i+vec2(1.0,0.0));',
+    '  float c2 = rand(i+vec2(0.0,1.0)), d = rand(i+vec2(1.0,1.0));',
+    '  return mix(mix(a,b,f.x), mix(c2,d,f.x), f.y);',
+    '}',
+    'vec3 hi(vec2 p){ return max(texture2D(tDiffuse, clamp(p,0.002,0.998)).rgb - 0.88, 0.0); }',
     'vec3 bloom(vec2 p){',
     '  vec2 r = vec2(0.008,0.011);',
     '  vec3 s = hi(p+vec2(r.x,0.))+hi(p-vec2(r.x,0.))+hi(p+vec2(0.,r.y))+hi(p-vec2(0.,r.y))',
@@ -1277,7 +1423,7 @@ const postMat = new THREE.ShaderMaterial({
     '  col.r = texture2D(tDiffuse, uv + vec2(ca,0.0)).r;',
     '  col.g = texture2D(tDiffuse, uv).g;',
     '  col.b = texture2D(tDiffuse, uv - vec2(ca,0.0)).b;',
-    '  col += bloom(uv) * vec3(1.0,0.95,0.80) * 1.05;',
+    '  col += bloom(uv) * vec3(1.0,0.95,0.80) * 0.75;',
     '  float lum = dot(col, vec3(0.299,0.587,0.114));',
     '  col = mix(col, vec3(lum), 0.10*V);',
     '  col *= mix(vec3(1.0), vec3(1.06,1.0,0.86), V);',
@@ -1285,35 +1431,45 @@ const postMat = new THREE.ShaderMaterial({
     // kräftig, die Tiefe dahinter schwarz, die Röhren bleiben weiß ausgebrannt.
     '  if(uYellow > 0.001){',
     '    float ly = dot(col, vec3(0.32,0.55,0.13));',
-    '    col = max(col - 0.020, 0.0);',                 // Schwarzpunkt: Ecken laufen zu
+    '    col = max(col - 0.030, 0.0);',                 // Schwarzpunkt: Ecken laufen zu
     '    col = pow(col, vec3(1.16));',                  // Mitten runter, mehr Kontrast
-    '    vec3 warm = vec3(ly*1.16, ly*0.88, ly*0.14);',
-    '    float lit  = smoothstep(0.006, 0.12, ly);',    // alles, worauf Licht fällt
+    // Vorher lief Blau auf 0.14 — damit wurde aus allem, was die Lampe trifft,
+    // eine einzige gelbe Fläche ohne Zeichnung. Jetzt bleibt genug Blau
+    // stehen, dass man die Tapete im Kegel noch sieht.
+    '    vec3 warm = vec3(ly*1.08, ly*0.99, ly*0.70);',
+    // Nur was die Lampe wirklich trifft, wird warm. Der Rest bleibt kalt und
+    // dunkel — sonst färbt sich auch das Nichts gelb.
+    '    float lit  = smoothstep(0.030, 0.22, ly);',
     // Gerechnet wird in 8 Bit, alles über 1 ist längst abgeschnitten. Die Röhren
     // erkennt man deshalb an ihrer Helligkeit, nicht an einem Wert über 1.
     '    float blow = smoothstep(0.72, 0.95, ly);',     // Lampen bleiben weiß
-    '    col = mix(col, warm, uYellow * lit * (1.0 - blow));',
-    '    col *= 1.0 + 0.15*uYellow*lit*(1.0 - blow);',
+    '    col = mix(col, warm, uYellow * 0.52 * lit * (1.0 - blow));',
+    '    col *= 1.0 + 0.08*uYellow*lit*(1.0 - blow);',
     '  }',
     // Nachtsicht: alles ins Grüne, dunkle Bereiche hochgezogen
     '  if(uNv > 0.001){',
     '    float e = 1.0 - exp(-lum*3.6);',
     '    float g = pow(e, 0.85) * 1.04 + 0.02;',
-    '    g += (rand(uv*uRes*1.3 + fract(uTime)*37.1)-0.5)*0.16;',
+    '    g += (weich(vUv*uAus*0.8 + fract(uTime)*137.1)-0.5)*0.20;',
     '    vec3 nv = vec3(g*0.20, g*1.06, g*0.34);',
     '    col = mix(col, nv, uNv);',
     '  }',
     '  col = mix(col, vec3(0.9,0.15,0.1)*lum*1.6, uRed);',
-    '  col += 0.018*V;',
+    '  col += 0.004*V;',
     '  col *= 1.0 - 0.07*V*(0.5-0.5*sin(uv.y*uRes.y*3.14159));',
     '  col *= 1.0 - 0.03*V*rand(vec2(floor(uv.y*uRes.y), floor(uTime*24.0)));',
-    // Filmkorn: eine feine und eine gröbere Lage, in den Schatten kräftiger —
-    // so liegt es im Bild statt nur darüber.
+    // Filmkorn. Zwei Lagen weiches Rauschen in Bildschirmpunkten, nicht im
+    // Bildspeicher — vorher saß eine Lage auf einem Raster von gut vier
+    // Punkten und war als Klötzchenrauschen zu sehen.
+    // Die Dichte folgt dem Film: in den Mitten am stärksten, in reinem
+    // Schwarz ist nichts belichtet und in reinem Weiß alles, beides zeigt
+    // kein Korn. Das hält nebenbei die Schatten schwarz.
     '  float lf = clamp(dot(col, vec3(0.299,0.587,0.114)), 0.0, 1.0);',
-    '  float g1 = rand(uv*uRes + fract(uTime)*91.7) - 0.5;',
-    '  float g2 = rand(floor(uv*uRes*0.30) + fract(uTime*0.83)*57.3) - 0.5;',
-    '  float korn = (g1*0.085 + g2*0.075) * (0.45 + 0.95*(1.0 - lf));',
-    '  col += korn * (0.85 + 0.7*V + uGlitch*0.8);',
+    '  vec2 kp = vUv * uAus * 0.62;',
+    '  float k = weich(kp + vec2(fract(uTime*11.7)*521.0, fract(uTime*9.3)*317.0)) - 0.5;',
+    '  k += (weich(kp*2.3 + 131.0 + fract(uTime*13.1)*211.0) - 0.5) * 0.45;',
+    '  float dichte = 4.0*lf*(1.0-lf);',
+    '  col += k * 0.075 * (0.10 + 0.90*dichte) * (0.85 + 0.45*V + uGlitch*0.6);',
     '  float vig = dot(vUv-0.5, vUv-0.5);',
     '  col *= 1.0 - vig*(1.05+0.60*V);',
     '  vec4 hud = texture2D(tHud, vUv + vec2(ca,0.0));',
@@ -1835,6 +1991,11 @@ function resize(){
   RT_W = Math.round(RT_H * (w/h));
   rt.setSize(RT_W, RT_H);
   postMat.uniforms.uRes.value.set(RT_W, RT_H);
+  {
+    const a = new THREE.Vector2();
+    renderer.getDrawingBufferSize(a);
+    postMat.uniforms.uAus.value.copy(a);
+  }
   // Die Anzeige bekommt dasselbe Seitenverhältnis, sonst zieht sie die Schrift breit
   HUD_H = 360;
   HUD_W = clamp(Math.round(HUD_H * (w/h)), 200, 900);
@@ -2129,11 +2290,11 @@ function step(dt){
 
   // Akku und Nachtsicht
   if(IN.nv && S.battery <= 0){ IN.nv = false; bNv.classList.remove('act'); toast('AKKU LEER', 2.2); }
-  S.battery = Math.max(0, S.battery - dt*(CFG.drainIdle + (IN.nv ? CFG.drainNv : 0)));
+  S.battery = Math.max(0, S.battery - dt*(CFG.drainIdle + CFG.drainLampe + (IN.nv ? CFG.drainNv : 0)));
   const nvTarget = IN.nv ? 1 : 0;
   postMat.uniforms.uNv.value += (nvTarget - postMat.uniforms.uNv.value) * Math.min(dt*6, 1);
   nvLight.position.copy(camera.position);
-  nvLight.intensity = postMat.uniforms.uNv.value * 3.1;
+  nvLight.intensity = postMat.uniforms.uNv.value * 70;
 
   // Fundstücke und Tür
   const signal = checkItems(dt);
@@ -2151,9 +2312,11 @@ function step(dt){
   S.danger += (dangerTarget - S.danger) * Math.min(dt*2.2, 1);
 
   // Stimmung
+  blendeSchritt(dt);
+  lampeSchritt(dt, S.battery <= 0);
   updateLights(dt, S.t, S.danger);
   postMat.uniforms.uRed.value = MON.state === 'hunt' ? S.danger*0.20 : 0;
-  renderer.toneMappingExposure = CFG.exposure * (1 - S.danger*0.12);
+  renderer.toneMappingExposure = CFG.exposure * BLENDE * (1 - S.danger*0.12);
   scene.fog.density = CFG.fog + S.danger*0.010 - postMat.uniforms.uNv.value*0.008;
 
   let gl = 0.04 + Math.max(0, Math.sin(S.t*0.37))*0.04 + S.danger*0.42;
@@ -2455,5 +2618,17 @@ window.FT = {
     akku:Math.round(S.battery), baender:S.tapes }; },
   blick(g,n){ S.yaw=S.yawT=g; if(n!==undefined) S.pitch=S.pitchT=n; },
   empf(){ return EMPF; },
+  inseln(){ return LICHTINSELN.map(i=>({x:+i.x.toFixed(1), z:+i.z.toFixed(1), r:+i.r.toFixed(1)})); },
+  setz(x,z){
+    /* Auf das nächste freie Feld schnappen: sonst steht die Prüfung in
+       der Wand und sieht nichts. */
+    let best = null, bd = 1e9;
+    for(const c of FREE){
+      const cx = (c%G)*CS+CS/2, cz = ((c/G)|0)*CS+CS/2;
+      const d = (cx-x)**2 + (cz-z)**2;
+      if(d < bd){ bd = d; best = [cx, cz]; }
+    }
+    if(best){ S.pos.x = best[0]; S.pos.z = best[1]; }
+  },
   S, IN,
 };

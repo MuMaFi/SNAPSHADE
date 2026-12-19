@@ -981,26 +981,64 @@ for(const k in sammlung){
    Licht zurück wie von oben. Mit einem dunklen Bodenton wurde jede nach
    unten gerichtete Fläche schwarz: Decken, Stürze, die Unterseiten der
    Bögen. */
-/* Der Strom in diesem Haus ist längst weg. Was übrig bleibt, ist ein
-   Rest Streulicht — und das, was du selbst mitbringst. */
-scene.add(new T.HemisphereLight(0x63807e, 0x2c3c3c, 0.16));
-scene.add(new T.AmbientLight(0x516a6a, 0.055));
-function lampe(x,y,z, farbe, staerke, weite){
-  const l = new T.PointLight(farbe, staerke, weite, 1.4);
+/* Der Strom in diesem Haus ist weg. Nicht fast weg — weg. Was bleibt, ist
+   ein Rest Streulicht aus dem Nichts und das, was du selbst mitbringst.
+   Gerechnet wird linear, angezeigt in sRGB: was hier wie ein Hauch
+   aussieht, kommt auf dem Schirm schon als Grau an. Deshalb steht hier
+   fast Null. */
+/* Kein Raum ist wirklich schwarz. Auch ohne Lampe wirft jede Kachel
+   zurück, was sie abbekommt. Genau das ist der Unterschied zwischen einer
+   dunklen Halle und einem schwarzen Bild mit einem Fleck darin: man liest
+   den Raum noch, man sieht die Bögen und den Beckenrand — nur eben kaum. */
+scene.add(new T.HemisphereLight(0x4d5f62, 0x151a1c, 0.38));
+scene.add(new T.AmbientLight(0x30403f, 0.14));
+
+/* Ein paar Leuchten hängen noch an irgendeiner Leitung. Sie sind keine
+   Beleuchtung mehr, sondern Wegmarken: man sieht sie von weitem durch die
+   Halle und läuft darauf zu. Die meisten sind tot. */
+const LAMPEN = [];
+function lampe(x,y,z, farbe, staerke, weite, art){
+  const l = new T.PointLight(farbe, 0, weite, 1.4);
   l.position.set(x,y,z); scene.add(l);
+  const e = { licht:l, voll:staerke, art: art || 'aus',
+              ph: Math.random()*6.28, f: 1.6 + Math.random()*5.0,
+              naechste: 2 + Math.random()*9, dauer: 0 };
+  LAMPEN.push(e);
   return l;
 }
-lampe(12.0, 6.6, 11.0, 0xdcefff, 16, 20);
+function lampenSchritt(t, dt){
+  for(const e of LAMPEN){
+    let v = 0;
+    if(e.art === 'an'){
+      v = 0.95 + Math.sin(t*97 + e.ph)*0.05;
+    } else if(e.art === 'zuckt'){
+      /* Eine Leuchte am Ende ihrer Kraft: lange dunkel, dann ein paar
+         Schläge Licht. Darauf sieht man hin, jedes Mal. */
+      e.naechste -= dt;
+      if(e.dauer > 0){
+        e.dauer -= dt;
+        v = Math.random() < 0.62 ? 0.5 + Math.random()*0.7 : 0.03;
+        if(e.dauer <= 0) e.naechste = 3 + Math.random()*11;
+      } else if(e.naechste <= 0){
+        e.dauer = 0.25 + Math.random()*1.1;
+      } else {
+        v = 0.012;
+      }
+    }
+    e.licht.intensity = e.voll * v;
+  }
+}
+lampe(12.0, 6.6, 11.0, 0xdcefff, 46, 16, 'zuckt');
 /* Die Lampen hängen weit oben unter der Decke. Tief gesetzt brennen sie
    die nächste Fläche weiß aus — das sah aus wie ein Loch in der Wand. */
-lampe(34.0, 9.4, 25.0, 0xdcefff, 26, 34);
-lampe(29.0, 8.6, 21.0, 0xdcefff, 9, 20);
-lampe(29.0, 8.6, 29.0, 0xdcefff, 9, 20);
-lampe(39.5, 8.6, 25.0, 0xdcefff, 9, 20);
-lampe(34.8, 5.4, 11.0, 0xdcefff, 12, 18);
-lampe(12.0, 6.0, 30.0, 0xdcefff, 13, 18);
-lampe(25.0, 4.0, 11.0, 0xdcefff,  6, 10);
-lampe(1.30, 1.90, 29.4, 0xffc98a,  5, 7);
+lampe(34.0, 9.4, 25.0, 0xdcefff, 70, 30, 'zuckt');
+lampe(29.0, 8.6, 21.0, 0xdcefff, 28, 18, 'aus');
+lampe(29.0, 8.6, 29.0, 0xdcefff, 28, 18, 'aus');
+lampe(39.5, 8.6, 25.0, 0xdcefff, 28, 18, 'an');
+lampe(34.8, 5.4, 11.0, 0xdcefff, 34, 16, 'aus');
+lampe(12.0, 6.0, 30.0, 0xdcefff, 36, 16, 'an');
+lampe(25.0, 4.0, 11.0, 0xdcefff, 18, 10, 'aus');
+lampe(1.30, 1.90, 29.4, 0xffc98a, 16,  7, 'zuckt');
 if(Q.schatten){
   const s = new T.DirectionalLight(0xbcd2d6, 0.07);
   s.position.set(20, 26, 6); s.target.position.set(26, 0, 22);
@@ -1250,15 +1288,25 @@ const postMat = new T.ShaderMaterial({
     uVhs:    { value: 0.42 },  // dieselben Werte wie in Ebene 0
     uLens:   { value: 0.34 },
     uPixel:  { value: new T.Vector2(1,1) },
+    uAus:    { value: new T.Vector2(1,1) },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
   fragmentShader: `
     precision highp float;
     uniform sampler2D uBild;
     uniform float uZeit, uNass, uLuft, uNah, uSpul, uVhs, uLens;
-    uniform vec2 uPixel;
+    uniform vec2 uPixel, uAus;
     varying vec2 vUv;
     float lrm(vec2 c){ return fract(sin(dot(c, vec2(12.9898,78.233))) * 43758.5453); }
+    /* Weiches Rauschen: zwischen den Stützstellen wird überblendet. Hartes
+       Punktrauschen sieht aus wie ein Fehler im Bildspeicher, nicht wie Korn. */
+    float weich(vec2 p){
+      vec2 i = floor(p), f = fract(p);
+      f = f*f*(3.0-2.0*f);
+      float a = lrm(i), b = lrm(i+vec2(1.0,0.0));
+      float c2 = lrm(i+vec2(0.0,1.0)), d = lrm(i+vec2(1.0,1.0));
+      return mix(mix(a,b,f.x), mix(c2,d,f.x), f.y);
+    }
     vec3 hi(vec2 p){ return max(texture2D(uBild, clamp(p,0.002,0.998)).rgb - 0.80, 0.0); }
     vec3 bloom(vec2 p){
       vec2 r = vec2(0.008,0.011);
@@ -1308,10 +1356,15 @@ const postMat = new T.ShaderMaterial({
       col *= 1.0 - 0.07*V*(0.5 - 0.5*sin(uv.y*uPixel.y*3.14159));
       col *= 1.0 - 0.018*V*lrm(vec2(floor(uv.y*uPixel.y), floor(uZeit*24.0)));
       float lf = clamp(dot(col, vec3(0.299,0.587,0.114)), 0.0, 1.0);
-      float g1 = lrm(uv*uPixel + fract(uZeit)*91.7) - 0.5;
-      float g2 = lrm(floor(uv*uPixel*0.30) + fract(uZeit*0.83)*57.3) - 0.5;
-      float korn = (g1*0.020 + g2*0.014) * (0.55 + 0.45*(1.0 - lf));
-      col += korn * (0.75 + 0.5*V + uSpul*0.9);
+      /* Filmkorn in Bildschirmpunkten statt im Bildspeicher: die zweite
+         Lage saß vorher auf einem Raster von gut vier Punkten und war als
+         Klötzchenrauschen zu sehen. Die Dichte folgt dem Film — in den
+         Mitten am stärksten, in reinem Schwarz und reinem Weiß gar nicht. */
+      vec2 kp = vUv * uAus * 0.62;
+      float k = weich(kp + vec2(fract(uZeit*11.7)*521.0, fract(uZeit*9.3)*317.0)) - 0.5;
+      k += (weich(kp*2.3 + 131.0 + fract(uZeit*13.1)*211.0) - 0.5) * 0.45;
+      float dichte = 4.0*lf*(1.0-lf);
+      col += k * 0.062 * (0.10 + 0.90*dichte) * (0.8 + 0.45*V + uSpul*0.7);
       /* Luft wird knapp: der Rand zieht sich zu und pocht */
       if(uLuft < 0.34){
         float puls = 0.5 + 0.5*sin(uZeit*(7.0 + (0.34-uLuft)*22.0));
@@ -1331,7 +1384,10 @@ postScene.add(new T.Mesh(new T.PlaneGeometry(2,2), postMat));
 /* Sie sitzt nicht in der Mitte, sondern etwas rechts unter der Linse —
    deshalb wandert der Kegel beim Gehen ein Stück gegen die Blickrichtung.
    Genau das macht eine Handlampe aus. */
-const LAMPE = new T.SpotLight(0xeaf2ff, 95, 34, 0.52, 0.42, 1.15);
+/* Eine Handlampe hat keinen Rand: eine helle Mitte, von dort fällt es ab,
+   bis nichts mehr übrig ist. Reichweite 0 heißt unbegrenzt — den Abfall
+   besorgt das Quadratgesetz, nicht ein abgeschnittener Kegel. */
+const LAMPE = new T.SpotLight(0xeaf2ff, 52, 0, 0.60, 0.90, 2);
 LAMPE.castShadow = Q.schatten;
 if(Q.schatten){
   LAMPE.shadow.mapSize.set(1024,1024);
@@ -1339,7 +1395,9 @@ if(Q.schatten){
   LAMPE.shadow.bias = -0.0013;
 }
 scene.add(LAMPE); scene.add(LAMPE.target);
-const NAHLICHT = new T.PointLight(0xdfeaf6, 3.2, 6.0, 1.6);
+/* Jede Lampe streut auch zur Seite — ohne das steht man in einem
+   schwarzen Loch mit einem Scheinwerfer in der Hand. */
+const NAHLICHT = new T.PointLight(0xdfeaf6, 2.0, 0, 2);
 scene.add(NAHLICHT);
 const LAMPENZUSTAND = { flacker: 1, naechster: 6 + Math.random()*12, dauer: 0 };
 const _lampRicht = new T.Vector3(), _lampRechts = new T.Vector3(), _lampPos = new T.Vector3();
@@ -1365,11 +1423,13 @@ function lampeSchritt(dt){
   NAHLICHT.position.copy(camera.position);
   const nass = kopfNass();
   /* Unter Wasser trägt der Kegel kaum, dafür streut er blau. */
-  LAMPE.distance = nass ? 12 : 34;
-  LAMPE.angle = nass ? 0.62 : 0.50;
+  /* Unter Wasser trägt der Kegel kaum, dafür streut er blau: das Wasser
+     schluckt das Licht viel schneller als die Luft. */
+  LAMPE.distance = nass ? 11 : 0;
+  LAMPE.angle = nass ? 0.70 : 0.60;
   LAMPE.color.setHex(nass ? 0xa8dcf0 : 0xeaf2ff);
-  LAMPE.intensity = (nass ? 48 : 95) * LAMPENZUSTAND.flacker;
-  NAHLICHT.intensity = (nass ? 2.0 : 3.2) * LAMPENZUSTAND.flacker;
+  LAMPE.intensity = (nass ? 30 : 52) * LAMPENZUSTAND.flacker;
+  NAHLICHT.intensity = (nass ? 1.3 : 2.0) * LAMPENZUSTAND.flacker;
 }
 
 /* ======================= 7  Die Figur ======================= */
@@ -2585,6 +2645,7 @@ function groesse(){
   const rw = Math.max(320, Math.round(w * Q.sicht)), rh = Math.max(200, Math.round(h * Q.sicht));
   bildRT.setSize(rw, rh);
   postMat.uniforms.uPixel.value.set(rw, rh);
+  postMat.uniforms.uAus.value.set(w, h);   // Korn gehört auf den Schirm
   if(spiegelRT) spiegelRT.setSize(Math.round(w*Q.spiegel), Math.round(h*Q.spiegel));
 }
 addEventListener('resize', groesse);
@@ -2599,6 +2660,7 @@ function schritt(dt){
     spielerSchritt(dt);
     schieberSchritt(dt);
     lampeSchritt(dt);
+    lampenSchritt(ZEIT.t, dt);
     monSchritt(dt);
     herz(dt);
     if(SND.ctx && SND.an){

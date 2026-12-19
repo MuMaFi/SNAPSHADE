@@ -858,15 +858,25 @@ const postMat = new T.ShaderMaterial({
     uVhs:   { value: 0.42 },
     uLens:  { value: 0.34 },
     uPixel: { value: new T.Vector2(1,1) },
+    uAus:   { value: new T.Vector2(1,1) },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy,0.0,1.0); }`,
   fragmentShader: `
     precision highp float;
     uniform sampler2D uBild;
     uniform float uZeit, uStoer, uNah, uEnde, uVhs, uLens;
-    uniform vec2 uPixel;
+    uniform vec2 uPixel, uAus;
     varying vec2 vUv;
     float lrm(vec2 c){ return fract(sin(dot(c, vec2(12.9898,78.233))) * 43758.5453); }
+    /* Weiches Rauschen: zwischen den Stützstellen wird überblendet. Hartes
+       Punktrauschen sieht aus wie ein Fehler im Bildspeicher, nicht wie Korn. */
+    float weich(vec2 p){
+      vec2 i = floor(p), f = fract(p);
+      f = f*f*(3.0-2.0*f);
+      float a = lrm(i), b = lrm(i+vec2(1.0,0.0));
+      float c2 = lrm(i+vec2(0.0,1.0)), d = lrm(i+vec2(1.0,1.0));
+      return mix(mix(a,b,f.x), mix(c2,d,f.x), f.y);
+    }
     vec3 hi(vec2 p){ return max(texture2D(uBild, clamp(p,0.002,0.998)).rgb - 0.80, 0.0); }
     vec3 bloom(vec2 p){
       vec2 r = vec2(0.008,0.011);
@@ -903,9 +913,15 @@ const postMat = new T.ShaderMaterial({
       col *= 1.0 - 0.07*V*(0.5 - 0.5*sin(uv.y*uPixel.y*3.14159));
       col *= 1.0 - 0.018*V*lrm(vec2(floor(uv.y*uPixel.y), floor(uZeit*24.0)));
       float lf = clamp(dot(col, vec3(0.299,0.587,0.114)), 0.0, 1.0);
-      float g1 = lrm(uv*uPixel + fract(uZeit)*91.7) - 0.5;
-      float g2 = lrm(floor(uv*uPixel*0.30) + fract(uZeit*0.83)*57.3) - 0.5;
-      col += (g1*0.020 + g2*0.014) * (0.55 + 0.45*(1.0-lf)) * (0.75 + 0.5*V + St*1.6);
+      /* Filmkorn in Bildschirmpunkten statt im Bildspeicher: die zweite
+         Lage saß vorher auf einem Raster von gut vier Punkten und war als
+         Klötzchenrauschen zu sehen. Die Dichte folgt dem Film — in den
+         Mitten am stärksten, in reinem Schwarz und reinem Weiß gar nicht. */
+      vec2 kp = vUv * uAus * 0.62;
+      float k = weich(kp + vec2(fract(uZeit*11.7)*521.0, fract(uZeit*9.3)*317.0)) - 0.5;
+      k += (weich(kp*2.3 + 131.0 + fract(uZeit*13.1)*211.0) - 0.5) * 0.45;
+      float dichte = 4.0*lf*(1.0-lf);
+      col += k * 0.062 * (0.10 + 0.90*dichte) * (0.8 + 0.45*V + St*1.3);
       float vig = dot(vUv-0.5, vUv-0.5);
       col *= 1.0 - vig*(0.62 + 0.60*V + 0.9*uNah);
       /* Ihr Rundfunk frisst das Bild von den Rändern her auf */
@@ -1185,6 +1201,7 @@ function groesse(){
   const rw = Math.max(320, Math.round(w*Q.sicht)), rh = Math.max(200, Math.round(h*Q.sicht));
   bildRT.setSize(rw, rh);
   postMat.uniforms.uPixel.value.set(rw, rh);
+  postMat.uniforms.uAus.value.set(w, h);   // Korn gehört auf den Schirm
 }
 addEventListener('resize', groesse);
 groesse();
