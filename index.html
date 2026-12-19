@@ -4387,17 +4387,146 @@ function satz(name, rx, ry){
 /* Eine Deckenplatte misst hier 2,10 m — eine Kachel der Aufnahme ist
    genau eine Platte. Damit sitzt das Raster der Textur auf dem Raster der
    Geometrie, ohne dass irgendwo etwas nachgerechnet werden muss. */
-const DECKE = satz('decke', SPAN/(CS/2), SPAN/(CS/2));
-const WAND  = satz('wand', 2.8, 2.15);       // eine Bahn Tapete, gut anderthalb Meter
-const BODEN = satz('boden', G*3, G*3);       // Teppich, Kachel knapp anderthalb Meter
+/* ---------- Die Deckenplatte ----------
+   Die Aufnahme, die hier lag, brachte ihr eigenes Fugenkreuz mit. Seit
+   das Raster als Körper an der Decke hängt, standen beide Raster
+   übereinander: das echte an den Schienen, das gemalte quer durch jede
+   Platte hindurch — ein schwarzes Pluszeichen in jedem Feld. Zwei
+   Raster sind eins zu viel, und das gemalte ist das falsche.
+   Deshalb kommt die Platte jetzt von hier: eine Mineralfaserplatte, wie
+   sie in solchen Decken liegt. Was man von ihr sieht, sind die
+   Nadelstiche — tausende kleine Löcher, die den Schall schlucken — und
+   eine schwache Wolkigkeit vom Pressen. Keine Fuge, nirgends: die macht
+   die Schiene. */
+function plattenFeld(s){
+  const c = cv(s,s), x = c.getContext('2d');
+  x.fillStyle = '#e9e7df'; x.fillRect(0,0,s,s);
+  /* Wolkig gepresst: weiche Flecken, kaum zu sehen, aber sie nehmen der
+     Fläche das Papierne. */
+  for(let i=0;i<70;i++){
+    const px=Math.random()*s, py=Math.random()*s, r=s*(0.04+Math.random()*0.16);
+    const g = x.createRadialGradient(px,py,0,px,py,r);
+    const d = Math.random()<0.5 ? '0,0,0,' : '255,255,255,';
+    g.addColorStop(0,'rgba('+d+(0.03+Math.random()*0.05)+')');
+    g.addColorStop(1,'rgba('+d+'0)');
+    x.fillStyle=g; x.beginPath(); x.arc(px,py,r,0,6.2832); x.fill();
+  }
+  /* Die Nadelstiche. Unregelmäßig gesetzt, verschieden tief — gerastert
+     wie Druckpunkte sähen sie nach Stoff aus, nicht nach Platte.
+     Und blass: ein Nadelstich ist ein Loch von einem Millimeter in einer
+     weißen Platte. Von unten sieht man davon einen Hauch. Stand er zu
+     dunkel da, lag an der Decke Schotter. */
+  for(let i=0;i<9000;i++){
+    const px=Math.random()*s, py=Math.random()*s;
+    const r = 0.6 + Math.random()*1.1;
+    x.fillStyle = 'rgba(176,172,163,' + (0.10 + Math.random()*0.20) + ')';
+    x.beginPath(); x.arc(px,py,r,0,6.2832); x.fill();
+  }
+  return c;
+}
+const DECKE = (() => {
+  const s = 512, feld = plattenFeld(s);
+  /* Vier Platten je Kachel: so sind die Stiche klein genug, dass man
+     einzelne erst erkennt, wenn man darunter steht. */
+  const r = SPAN/(CS/2) / 2;
+  const farbe = fromCanvas(feld, r, r);
+  const normal = new THREE.CanvasTexture(normalAus(feld, 1.1));
+  normal.wrapS = normal.wrapT = THREE.RepeatWrapping;
+  normal.repeat.set(r, r); normal.encoding = THREE.LinearEncoding;
+  normal.anisotropy = ANISO;
+  /* Mineralfaser spiegelt nichts: durchweg stumpf. */
+  return { farbe, normal, rauheit: null };
+})();
+/* Die Kacheln waren beide gut anderthalb Meter groß. Das ist der Grund,
+   warum die Wand aus einem halben Meter Abstand wie Rinde aussah und der
+   Teppich wie Filz: alles, was in Wirklichkeit zwei Millimeter misst, war
+   um das Hundertfache aufgeblasen. Eine Tapetenbahn ist einen halben
+   Meter breit, eine Teppichschlinge noch viel kleiner. */
+const WAND  = satz('wand', 6.0, 4.3);        // gut siebzig Zentimeter je Kachel
+const BODEN = satz('boden', G*8, G*8);       // gut fünfzig
 const wallMap  = WAND.farbe;
+/* ---------- Holz ----------
+   Eine Tischplatte aus einer einzigen Farbe ist das, woran man ein
+   Spielmodell erkennt. Holz hat eine Richtung: die Jahresringe laufen
+   quer über die Platte, und weil ein Stamm nicht rund gewachsen ist,
+   laufen sie nicht gerade, sondern wellig. Dazwischen liegen die Poren
+   als feine Striche in Faserrichtung. Beides wird hier gezeichnet statt
+   geladen: so kachelt es nahtlos, und es kostet keine Datei.
+   Der dunkle Teil eines Rings ist das Spätholz — schmal und scharf
+   begrenzt —, der helle das Frühholz, breit und weich auslaufend.
+   Genau diese Unsymmetrie ist das, was Holz aussehen lässt wie Holz. */
+function holzFeld(s, dunkel){
+  const c = cv(s, s), x = c.getContext('2d');
+  const bild = x.createImageData(s, s);
+  /* Sechsundzwanzig Ringe auf achtzig Zentimeter: so dicht stehen sie
+     in einem Brett. Mit elf sah die Platte aus wie Wasser, nicht wie
+     Holz — und die Wellung war ebenso um ein Vielfaches zu stark. Ein
+     Brett ist aus einem Stamm gesägt, der krumm gewachsen ist, aber
+     nicht geschlängelt. */
+  const RINGE = 26;                 // ganzzahlig, damit die Kachel aufgeht
+  for(let j=0;j<s;j++) for(let i=0;i<s;i++){
+    const u = i/s, v = j/s;
+    const kruemm = Math.sin(u*Math.PI*2)*0.13 + Math.sin(u*Math.PI*4 + 1.3)*0.055
+                 + Math.sin(u*Math.PI*6 + 2.7)*0.022;
+    /* Die Ringe stehen nicht gleich weit auseinander. Ein Baum wächst in
+       einem Jahr schnell und im nächsten langsam, und ein Brett zeigt
+       genau das: mal ein breiter Ring, dann drei schmale. Ohne diese
+       Ungleichheit steht auf der Platte ein geriffeltes Blech. Der
+       Zusatz verschwindet an beiden Kachelrändern, damit die Kachel
+       aufgeht. */
+    const vv = v + Math.sin(v*Math.PI*2)*0.052 + Math.sin(v*Math.PI*6 + 1.1)*0.017
+                 + Math.sin(v*Math.PI*10 + 3.4)*0.006;
+    let r = (vv*RINGE + kruemm) % 1; if(r < 0) r += 1;
+    /* Spätholz: das letzte Fünftel des Rings, dunkel und schmal. */
+    const spaet = Math.pow(Math.max(0, (r - 0.78)/0.22), 0.7);
+    /* Frühholz: weicher Verlauf über den Rest. */
+    const frueh = Math.pow(Math.max(0, 1 - r/0.78), 1.6)*0.35;
+    /* Und ein Rest Unruhe in Faserrichtung, damit kein Ring dem
+       anderen gleicht. */
+    const un = Math.sin(u*Math.PI*2*23 + v*41)*0.5 + Math.sin(u*Math.PI*2*57 + 2.1)*0.5;
+    let h = 0.64 + frueh - spaet*0.21 + un*0.028;
+    h = Math.max(0, Math.min(1, h));
+    const k = (j*s+i)*4;
+    /* Die Farbe eines Holzes liegt nicht auf einer Grauachse: je dunkler
+       die Stelle, desto röter wird sie. */
+    bild.data[k]   = Math.round((dunkel ? 112 : 190) * h + 30);
+    bild.data[k+1] = Math.round((dunkel ?  86 : 148) * h + 22);
+    bild.data[k+2] = Math.round((dunkel ?  58 : 100) * h + 14);
+    bild.data[k+3] = 255;
+  }
+  x.putImageData(bild, 0, 0);
+  /* Die Poren: kurze Striche in Faserrichtung, über die Kante hinaus
+     gezeichnet, damit die Kachel nahtlos bleibt. */
+  x.lineCap = 'round';
+  for(let i=0;i<2600;i++){
+    const px = Math.random()*s, py = Math.random()*s;
+    const l = 3 + Math.random()*22;
+    x.strokeStyle = 'rgba(28,16,6,' + (0.05 + Math.random()*0.13) + ')';
+    x.lineWidth = 0.7 + Math.random()*1.0;
+    for(const [ox,oy] of [[0,0],[s,0],[-s,0],[0,s],[0,-s]]){
+      x.beginPath(); x.moveTo(px+ox, py+oy); x.lineTo(px+ox+l, py+oy); x.stroke();
+    }
+  }
+  return c;
+}
+const HOLZ = (() => {
+  const feld = holzFeld(512, true);
+  const farbe = fromCanvas(feld, 1, 1);
+  /* Die Poren liegen tiefer als die Fläche — bei streifendem Licht ist
+     das alles, was man von der Maserung körperlich sieht. */
+  const normal = new THREE.CanvasTexture(normalAus(feld, 1.4));
+  normal.wrapS = normal.wrapT = THREE.RepeatWrapping;
+  normal.encoding = THREE.LinearEncoding; normal.anisotropy = ANISO;
+  return { farbe, normal };
+})();
+
 const wall2Map = fromFile(A('assets/wall2.jpg'), 1.2, 1.0);
 const floorMap = BODEN.farbe;
 const stainMap = new THREE.CanvasTexture(stainAlpha());
 /* Die Faserkarte darf dichter kacheln als die Farbe: eine Normalenkarte
    hat ihr eigenes Raster, und die Unebenheit soll fein sein, nicht so
    grob wie das Tapetenmuster. */
-const RAUHFASER = faserNormal(512, 5200, 9.5, 0.22, 4.2, 2.8*2.2, 2.15*2.2);
+const RAUHFASER = faserNormal(512, 5200, 9.5, 0.22, 4.2, 6.0*2.2, 4.3*2.2);
 /* ---------- Haut ----------
    Sie war bisher ein reines Schwarz, das kein Licht annimmt: eine flache
    Scherenschnitt-Silhouette, egal wie man hinleuchtet. Das ist genau
@@ -4430,7 +4559,7 @@ function hautTex(){
 }
 const HAUT_FARBE = fromCanvas(hautTex(), 1, 1);
 const HAUT_NORMAL = faserNormal(512, 2600, 16, 0.30, 5.5, 2, 2);
-const FLOR      = faserNormal(512, 13000, 5.0, 0.20, 4.6, G*3*1.6, G*3*1.6);
+const FLOR      = faserNormal(512, 13000, 5.0, 0.20, 4.6, G*8*1.6, G*8*1.6);
 
 /* Wie stark ein Material die Umgebung annimmt. In einem Haus ohne Strom
    ist das wenig: die Umgebungskarte soll Oberflächen lesbar machen, nicht
@@ -4439,9 +4568,13 @@ const UMG = 0.11;
 const MAT = {
   /* Tapete. Rauheit und Prägung kommen aus der Aufnahme: sie glänzt
      nicht, aber streifendes Licht arbeitet das Muster heraus. */
+  /* Die Prägung stand viel zu hoch. Raufaser ist einen Drittelmillimeter
+     tief; mit der alten Stärke warf jede Faser bei flach einfallendem
+     Licht einen Schatten wie eine Rinde, und die Wand sah aus wie ein
+     Baumstamm. Was man von Raufaser sieht, ist ein Hauch. */
   wall:  new THREE.MeshStandardMaterial({ map:WAND.farbe, metalness:0,
                                           normalMap:RAUHFASER,
-                                          normalScale:new THREE.Vector2(0.72, 0.72),
+                                          normalScale:new THREE.Vector2(0.30, 0.30),
                                           roughnessMap:WAND.rauheit, roughness:1.0 ,
                                           envMapIntensity:UMG }),
   wall2: new THREE.MeshStandardMaterial({ map:wall2Map, roughness:0.95, metalness:0,
@@ -4455,7 +4588,7 @@ const MAT = {
      Lichtfleck über den Flor, statt auf einer glatten Platte zu liegen. */
   floor: new THREE.MeshStandardMaterial({ map:BODEN.farbe, metalness:0,
                                           normalMap:FLOR,
-                                          normalScale:new THREE.Vector2(0.75, 0.75),
+                                          normalScale:new THREE.Vector2(0.42, 0.42),
                                           roughnessMap:BODEN.rauheit, roughness:1.0,
                                           envMapIntensity:UMG*0.8 }),
   /* Eine Rasterdecke leuchtet nicht. Hier stand ein Eigenleuchten drin —
@@ -4467,20 +4600,56 @@ const MAT = {
      im Bild, obwohl von dort nichts kam. */
   ceil:  new THREE.MeshStandardMaterial({ map:DECKE.farbe, color:0x8a887f, metalness:0,
                                           normalMap:DECKE.normal,
-                                          normalScale:new THREE.Vector2(0.9, 0.9),
-                                          roughnessMap:DECKE.rauheit, roughness:1.0,
+                                          normalScale:new THREE.Vector2(0.35, 0.35),
+                                          roughness:1.0,
                                           envMapIntensity:UMG }),
   base:  new THREE.MeshStandardMaterial({ color:0xd8cd8e, roughness:0.55, metalness:0.05 }),
+  /* Das Deckengerüst: lackiertes Blech, heller als die Platten und eine
+     Spur glänzend — daran läuft streifendes Licht entlang. */
+  schiene: new THREE.MeshStandardMaterial({ color:0x78756c, roughness:0.82, metalness:0.04,
+                                          envMapIntensity:UMG }),
   /* Die Wanne innen: lackiertes Blech, matt, hell. */
   hous:  new THREE.MeshStandardMaterial({ color:0xcfcab4, roughness:0.62, metalness:0.1 }),
   /* Der Rahmen außen: dasselbe Blech, nur dunkler, damit die Kante gegen
      die Deckenplatte absetzt. */
   rahmen: new THREE.MeshStandardMaterial({ color:0x8d8877, roughness:0.55, metalness:0.2 }),
-  tube:  new THREE.MeshBasicMaterial({ color:0xfff6e0, fog:true }),
+  /* Die Abdeckung einer Leuchte. Sie war ein unbeleuchtetes Material:
+     was es zeigte, war allein das, was die Röhre dahinter hergab, und
+     ohne Strom war das Schwarz. Dann hing in jedem zweiten Deckenfeld
+     ein schwarzer Fleck, und zwar genau dort, wo in Wirklichkeit das
+     Hellste im Raum sitzt — eine Scheibe aus milchigem Kunststoff, die
+     jeden Lichtstrahl aufnimmt, der sie trifft, ob Strom da ist oder
+     nicht. Jetzt ist sie genau das: weißer Kunststoff, der auf Licht
+     reagiert, und das Leuchten kommt oben drauf. */
+  tube:  new THREE.MeshStandardMaterial({ color:0xe6e2d6, roughness:0.42, metalness:0,
+                                          emissive:0xfff6e0, emissiveIntensity:0,
+                                          envMapIntensity:UMG, fog:true }),
   vent:  new THREE.MeshStandardMaterial({ map:fromCanvas(ventTex(),1,1), roughness:0.7, metalness:0.3 }),
-  chair: new THREE.MeshStandardMaterial({ color:0x4b3c20, roughness:0.7, metalness:0.05 }),
-  stain: new THREE.MeshStandardMaterial({ color:0x2e2612, roughness:1, metalness:0,
-                                          alphaMap:stainMap, transparent:true, opacity:0.9,
+  chair: new THREE.MeshStandardMaterial({ color:0x42381f, roughness:0.72, metalness:0.04,
+                                          envMapIntensity:UMG }),
+  /* Stahlrohr, pulverbeschichtet: kein Chrom, sonst sitzt in jedem
+     Stuhlbein ein Spiegelstreifen und zieht das Auge an. */
+  rohr:  new THREE.MeshStandardMaterial({ color:0x45443e, roughness:0.52, metalness:0.42,
+                                          envMapIntensity:UMG }),
+  /* Tischplatte: helles Schichtstoff-Laminat, glatt genug, dass eine
+     Lampe darauf einen weichen Schein hinterlässt. */
+  platte: new THREE.MeshStandardMaterial({ map:HOLZ.farbe, color:0xb4ab9c,
+                                          normalMap:HOLZ.normal,
+                                          normalScale:new THREE.Vector2(0.11, 0.11),
+                                          roughness:0.38, metalness:0.0,
+                                          envMapIntensity:UMG }),
+  /* Gummikabel: fast schwarz, aber nicht ganz — und ein Rest Glanz, denn
+     Gummi ist nie völlig stumpf. */
+  kabel: new THREE.MeshStandardMaterial({ color:0x35363c, roughness:0.44, metalness:0.0,
+                                          envMapIntensity:UMG }),
+  /* Das Loch in der Decke, aus dem es kommt. */
+  loch:  new THREE.MeshBasicMaterial({ color:0x05050a, fog:true }),
+  /* Flecken, Ränder, Abriebspuren. In einer hellen Etage genügte ein
+     Hauch; in einer dunklen sieht man sie nur im Lichtkegel, und dort
+     müssen sie dann auch wirklich da sein. Ein Raum ohne Gebrauchsspuren
+     liest sich sofort als gerechnet. */
+  stain: new THREE.MeshStandardMaterial({ color:0x241d10, roughness:0.86, metalness:0,
+                                          alphaMap:stainMap, transparent:true, opacity:1.0,
                                           depthWrite:false, polygonOffset:true,
                                           polygonOffsetFactor:-2, polygonOffsetUnits:-2 }),
   slat:  new THREE.MeshStandardMaterial({ map:fromCanvas(slatTex(),4,1), roughness:0.85, metalness:0.05 }),
@@ -4532,7 +4701,8 @@ function mitStreuung(mat, wrap){
   };
   mat.customProgramCacheKey = () => 'streuung' + w;
 }
-for(const n of ['wall', 'wall2', 'floor', 'ceil', 'base', 'haut', 'chair', 'door', 'slat'])
+for(const n of ['wall', 'wall2', 'floor', 'ceil', 'base', 'haut', 'chair', 'door', 'slat',
+                'schiene', 'rohr', 'platte', 'kabel'])
   if(MAT[n]) mitStreuung(MAT[n], 0.42);
 MAT.floor.envMapIntensity = UMG*0.8;
 
@@ -4887,19 +5057,6 @@ function losClear(ax,az,bx,bz){
 
 /* ==================== 4  Aufbau der Halle ==================== */
 
-const floorM = new THREE.Mesh(new THREE.PlaneGeometry(SPAN,SPAN), MAT.floor);
-floorM.rotation.x = -Math.PI/2; floorM.position.set(SPAN/2, 0, SPAN/2);
-floorM.receiveShadow = true; scene.add(floorM);
-
-const ceilM = new THREE.Mesh(new THREE.PlaneGeometry(SPAN,SPAN), MAT.ceil);
-ceilM.receiveShadow = quality.shadows;
-ceilM.rotation.x = Math.PI/2; ceilM.position.set(SPAN/2, WH, SPAN/2);
-scene.add(ceilM);
-
-const segs = [];   // [x, z, rotY]
-for(let y=0;y<G;y++) for(let x=0;x<=G;x++) if(wallV[vi(x,y)]) segs.push([x*CS, y*CS+CS/2, Math.PI/2]);
-for(let y=0;y<=G;y++) for(let x=0;x<G;x++) if(wallHz[hi(x,y)]) segs.push([x*CS+CS/2, y*CS, 0]);
-
 const m4=new THREE.Matrix4(), qt=new THREE.Quaternion(), vv=new THREE.Vector3(), s1=new THREE.Vector3(1,1,1);
 function place(mesh, i, x, y, z, rot){
   qt.setFromEuler(new THREE.Euler(0, rot, 0));
@@ -4907,12 +5064,70 @@ function place(mesh, i, x, y, z, rot){
   mesh.setMatrixAt(i, m4.compose(vv,qt,s1));
 }
 
+const floorM = new THREE.Mesh(new THREE.PlaneGeometry(SPAN,SPAN), MAT.floor);
+floorM.rotation.x = -Math.PI/2; floorM.position.set(SPAN/2, 0, SPAN/2);
+floorM.receiveShadow = true; scene.add(floorM);
+
+const ceilM = new THREE.Mesh(new THREE.PlaneGeometry(SPAN,SPAN), MAT.ceil);
+/* Die Decke nimmt keine Schatten an, und das ist nicht gespart, sondern
+   richtig: die Leuchten sitzen in ihrer eigenen Ebene. Eine Fläche kann
+   von einem Licht, das in ihr liegt, nicht beleuchtet werden — also kann
+   dort auch nichts Schatten werfen. Was an der Decke an Helligkeit zu
+   sehen ist, kommt aus dem Raum zurück, und das kommt von überall. Die
+   Schattenkarte zeichnete trotzdem die Wandoberkanten darauf, mit
+   Treppenstufen, weil eine Punktleuchte ihre Karte auf sechs Seiten
+   verteilen muss. Schwarze Zacken an jeder Wandkante, wo in Wirklichkeit
+   gar nichts ist. */
+ceilM.receiveShadow = false;
+ceilM.rotation.x = Math.PI/2; ceilM.position.set(SPAN/2, WH, SPAN/2);
+scene.add(ceilM);
+
+/* ---------- Das Deckenraster ----------
+   Bis hierher war die Decke eine glatte Platte mit aufgemaltem Raster.
+   Das ist der Grund, warum sie wie eine Tapete an der Decke aussah und
+   nicht wie eine Decke: ein echtes Rasterfeld hängt in einem Gerüst aus
+   T-Schienen, die drei Zentimeter tiefer liegen als die Platten. Dieser
+   eine Zentimeter Tiefe ist das, was das Auge als Decke erkennt — die
+   Schienen fangen streifendes Licht ab, werfen jede ihren eigenen
+   Schattenstrich, und auf einmal hat der Raum oben eine Richtung.
+   Zwei Scharen langer, dünner Leisten, instanziert; Schatten werfen sie
+   nicht, dafür sind sie zu dünn, aber sie nehmen Licht an. */
+const SCHIENE_B = 0.028, SCHIENE_H = 0.035;
+const rasterGeo = new THREE.BoxGeometry(SPAN, SCHIENE_H, SCHIENE_B);
+const nRaster = Math.floor(SPAN/(CS/2)) + 1;
+const rasterMesh = new THREE.InstancedMesh(rasterGeo, MAT.schiene, nRaster*2);
+for(let i=0;i<nRaster;i++){
+  const o = i*(CS/2);
+  place(rasterMesh, i,          SPAN/2, WH - SCHIENE_H/2, o, 0);
+  place(rasterMesh, i+nRaster,  o,      WH - SCHIENE_H/2, SPAN/2, Math.PI/2);
+}
+rasterMesh.receiveShadow = false;      // dasselbe wie bei der Decke
+rasterMesh.frustumCulled = false;
+scene.add(rasterMesh);
+
+const segs = [];   // [x, z, rotY]
+for(let y=0;y<G;y++) for(let x=0;x<=G;x++) if(wallV[vi(x,y)]) segs.push([x*CS, y*CS+CS/2, Math.PI/2]);
+for(let y=0;y<=G;y++) for(let x=0;x<G;x++) if(wallHz[hi(x,y)]) segs.push([x*CS+CS/2, y*CS, 0]);
+
 const wallMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(CS, WH, 0.24), MAT.wall, segs.length);
 const baseMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(CS, 0.13, 0.32), MAT.base, segs.length);
 segs.forEach((s,i)=>{ place(wallMesh,i,s[0],WH/2,s[1],s[2]); place(baseMesh,i,s[0],0.065,s[1],s[2]); });
 wallMesh.castShadow = wallMesh.receiveShadow = quality.shadows;
 baseMesh.receiveShadow = quality.shadows;
 scene.add(wallMesh, baseMesh);
+
+/* ---------- Der Randwinkel ----------
+   Dort, wo eine Wand an eine Rasterdecke stößt, sitzt immer ein Winkel
+   aus lackiertem Blech: auf ihm liegt die äußerste Reihe Platten auf.
+   Er ist zwei Zentimeter hoch und steht einen Zentimeter vor — und
+   genau dieser Zentimeter ist das, was einen Raum gebaut aussehen lässt
+   statt zusammengesteckt. Ohne ihn stößt die Wandfläche stumpf an die
+   Deckenfläche, und man sieht die Naht als Strich, nicht als Kante. */
+const winkelMesh = new THREE.InstancedMesh(
+  new THREE.BoxGeometry(CS, 0.030, 0.24 + 0.030), MAT.schiene, segs.length);
+segs.forEach((w,i)=> place(winkelMesh, i, w[0], WH - 0.045, w[1], w[2]));
+winkelMesh.receiveShadow = quality.shadows;
+scene.add(winkelMesh);
 
 /* Die Kantenschatten sind raus. Ein Streifen, der um jede Wand
    herumläuft, ist kein Schatten: er liegt überall gleich, egal wo das
@@ -4929,6 +5144,15 @@ PILLARS.forEach((p,i)=>{
 pilMesh.count = pilBase.count = PILLARS.length;
 pilMesh.castShadow = pilMesh.receiveShadow = quality.shadows;
 scene.add(pilMesh, pilBase);
+/* Derselbe Winkel läuft oben um jeden Pfeiler. */
+{
+  const pw = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(PW + 0.060, 0.030, PW + 0.060), MAT.schiene,
+    Math.max(1, PILLARS.length));
+  PILLARS.forEach((p,i)=> place(pw, i, p[0]*CS+CS/2, WH - 0.045, p[1]*CS+CS/2, 0));
+  pw.count = PILLARS.length;
+  scene.add(pw);
+}
 
 /* ---------- Deckenleuchten, mit toten Zonen ---------- */
 /* Eine Deckenkachel ist hier 2,10 m groß (eine Rasterzelle von 4,20 m,
@@ -5017,9 +5241,11 @@ for(let y=0;y<G;y++) for(let x=0;x<G;x++){
     addFixture(tubeGeo, housT, cx, cz, (x+y) % 2 ? 0 : Math.PI/2, randT);
     continue;
   }
-  if(y % 3 === 1){ if(rnd() <= quality.fixtures) addFixture(tubeGeo, housT, cx, cz, 0, randT); }
-  else if((x+y) % 5 === 0 && rnd()<0.8)
-    addFixture(panelGeo, housP, cx, cz, rnd()<0.5?0:Math.PI/2, randP);
+  /* Außerhalb der Inseln hängt keine mehr. Vorher saß dort in jedem
+     dritten Feld eine tote Leuchte, die vor sich hin glomm — gedacht
+     als Stimmung, zu sehen als schwarzer Klecks an einer hellen Decke.
+     Eine Etage ohne Strom braucht an der Decke nichts weiter als die
+     Decke. */
 }
 function housingMesh(geo, list){
   if(!list.length) return;
@@ -5049,6 +5275,87 @@ housingMesh(panHous,  housP);
   }
 }
 
+/* ---------- Notausgangsschilder ----------
+   Das einzige, was in einer Etage ohne Strom noch leuchtet. Ein solches
+   Schild hat seinen eigenen Akku — deshalb hängt es nach Jahren immer
+   noch grün in der Dunkelheit, während jede Röhne darüber tot ist. Das
+   ist nicht nur stimmig, es ist auch das Einzige, woran man sich in
+   einer schwarzen Halle ausrichten kann: man sieht in der Ferne ein
+   kleines grünes Rechteck und geht darauf zu.
+   Sie hängen in den toten Zonen — in einer beleuchteten Insel fielen
+   sie gar nicht auf. */
+const SCHILDER = [];
+function schildTex(){
+  const c = cv(128, 64), x = c.getContext('2d');
+  x.fillStyle = '#0f8f3c'; x.fillRect(0,0,128,64);
+  x.fillStyle = '#e8f6ea';
+  /* Die laufende Gestalt: Kopf, Rumpf, Beine, Arm. Grob, aber auf
+     zwanzig Meter ist genau das zu sehen. */
+  x.beginPath(); x.arc(44, 18, 6.5, 0, 6.2832); x.fill();
+  x.beginPath();
+  x.moveTo(40,26); x.lineTo(52,30); x.lineTo(49,41); x.lineTo(57,52);
+  x.lineTo(52,55); x.lineTo(42,45); x.lineTo(36,53); x.lineTo(31,50);
+  x.lineTo(37,38); x.lineTo(34,30); x.closePath(); x.fill();
+  /* Der Pfeil nach rechts. */
+  x.beginPath();
+  x.moveTo(76,32); x.lineTo(98,32); x.lineTo(98,24); x.lineTo(114,36);
+  x.lineTo(98,48); x.lineTo(98,40); x.lineTo(76,40); x.closePath(); x.fill();
+  /* Die Scheibe ist nicht makellos: Staub und ein Sprung. */
+  x.fillStyle = 'rgba(0,0,0,0.16)';
+  for(let i=0;i<90;i++) x.fillRect(Math.random()*128, Math.random()*64,
+                                   1+Math.random()*4, 1+Math.random()*2);
+  return c;
+}
+{
+  const tex = fromCanvas(schildTex(), 1, 1);
+  /* Ein Notzeichen ist eine Leuchte, keine angestrahlte Tafel. Seine
+     Farbe liegt deshalb über eins: dann steht es nach dem Tonwertabgleich
+     als Helles im Bild, statt mit der Blende mitzusinken. Und es
+     durchläuft den Abgleich, damit es bei weit offener Blende wirklich
+     blendet und bei geschlossener nur glimmt — wie alles andere auch. */
+  const mat = new THREE.MeshBasicMaterial({ map:tex, fog:true, toneMapped:true,
+                                            color:new THREE.Color(3.4, 3.4, 3.4) });
+  const geo = new THREE.PlaneGeometry(0.42, 0.21);
+  const kasten = new THREE.BoxGeometry(0.44, 0.23, 0.045);
+  const kmat = new THREE.MeshStandardMaterial({ color:0x4a4c48, roughness:0.6,
+                                                metalness:0.2, envMapIntensity:UMG });
+  for(let versuch=0, n=0; versuch<400 && n<9; versuch++){
+    const w = pick(segs);
+    if(imLicht(w[0], w[1])) continue;
+    const seite = rnd()<0.5 ? 1 : -1;
+    const ab = 0.135 * seite;
+    const hoch = WH - 0.42;
+    const px = w[0] + (w[2]===0 ? (rnd()-0.5)*CS*0.5 : ab);
+    const pz = w[1] + (w[2]===0 ? ab : (rnd()-0.5)*CS*0.5);
+    const dreh = w[2] + (seite < 0 ? Math.PI : 0);
+    const k = new THREE.Mesh(kasten, kmat);
+    k.position.set(px, hoch, pz); k.rotation.y = dreh; scene.add(k);
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(px + Math.sin(dreh)*0.025, hoch, pz + Math.cos(dreh)*0.025);
+    m.rotation.y = dreh;
+    scene.add(m);
+    const v = new THREE.Vector3(px, hoch, pz); v.dreh = dreh;
+    SCHILDER.push(v);
+    n++;
+  }
+}
+/* Ein einziges grünes Licht, das dem nächstgelegenen Schild folgt. Ein
+   Notzeichen wirft fast nichts in den Raum — aber eben nicht nichts,
+   und eine Lampe, die leuchtet, ohne irgendwo anzukommen, ist genau
+   der Fehler, den man sofort sieht. */
+const SCHILDLICHT = new THREE.PointLight(0x3cff86, 0, 0, 2);
+scene.add(SCHILDLICHT);
+function schildlichtSchritt(){
+  let nah = null, nd = 1e9;
+  for(const v of SCHILDER){
+    const q = v.distanceToSquared(camera.position);
+    if(q < nd){ nd = q; nah = v; }
+  }
+  if(!nah || nd > 20*20){ SCHILDLICHT.intensity = 0; return; }
+  SCHILDLICHT.position.copy(nah);
+  SCHILDLICHT.intensity = 0.95;
+}
+
 for(let i=0;i<Math.round(G*G/26);i++){
   const x=1+ri(G-2), y=1+ri(G-2);
   const v=new THREE.Mesh(new THREE.PlaneGeometry(1.0,0.42), MAT.vent);
@@ -5072,6 +5379,31 @@ for(let i=0;i<quality.lights;i++){
     pl.shadow.camera.near=0.4; pl.shadow.camera.far=22;
   }
   scene.add(pl); rig.push(pl);
+}
+/* ---------- Das Grundlicht einer Insel ----------
+   Unter einer Decke voller brennender Leuchten ist ein Raum einfach
+   hell — und zwar überall, auch an einer Wand fünf Meter weiter, denn
+   jede Fläche gibt weiter, was sie abbekommt. Gerechnet wurden bisher
+   nur die sechs bis acht Leuchten, bei denen man gerade steht; alles
+   dahinter stand im Dunkeln, obwohl darüber zwanzig Röhren brannten.
+   Das ist derselbe fehlende Rückwurf wie bei der Lampe, nur eine Etage
+   größer. Eine weiche Leuchte in der Mitte jeder Insel, auf halber
+   Raumhöhe, ohne Schatten, trägt ihn nach. Aktiv ist immer nur die
+   nächstgelegene — mehr sieht man ohnehin nicht. */
+const INSELLICHT = new THREE.PointLight(0xffe0ae, 0, 0, 2);
+scene.add(INSELLICHT);
+function insellichtSchritt(){
+  let nah = null, nd = 1e9;
+  for(const d of LICHTINSELN){
+    const q = (d.x - camera.position.x)**2 + (d.z - camera.position.z)**2;
+    if(q < nd){ nd = q; nah = d; }
+  }
+  if(!nah){ INSELLICHT.intensity = 0; return; }
+  INSELLICHT.position.set(nah.x, WH*0.52, nah.z);
+  /* Es reicht so weit wie die Insel und ein Stück darüber hinaus — am
+     Rand läuft es aus, damit keine Kante im Raum steht. */
+  const d = Math.sqrt(nd);
+  INSELLICHT.intensity = 210 * clamp(1 - (d - nah.r)/14, 0, 1);
 }
 /* Fast nichts. Was man sieht, sieht man, weil man hinleuchtet. */
 /* Kein Raum ist wirklich schwarz. Auch ohne Lampe wirft jede Fläche
@@ -5120,22 +5452,71 @@ scene.add(nvLight);
    vorbeigeht. Genau dieses Verhältnis erkennt das Auge als Lampe; eine
    einzelne weiche Keule erkennt es als Aufhellung.
    Der Kern ist warm, wie eine Glühwendel: 2900 Kelvin, nicht weiß. */
-const LAMPE = new THREE.SpotLight(0xffe2ae, 46, 0, 0.34, 0.42, 2);
+/* Der Saum des Kerns war zu knapp: man sah eine Scheibe mit Rand auf der
+   Wand stehen. Eine Glühwendel hat keine Kante — zwischen Kern und Hof
+   liegt ein weiter Übergang. */
+const LAMPE = new THREE.SpotLight(0xffe2ae, 46, 0, 0.40, 0.78, 2);
 /* Der Hof: weit, schwach, und eine Spur kälter — am Reflektorrand
    gestreutes Licht verliert seine wärmsten Anteile. */
 const HOF = new THREE.SpotLight(0xf4ecdc, 9, 0, 0.95, 1.0, 2);
 scene.add(HOF); scene.add(HOF.target);
+/* Beide Leuchten werfen Schatten, und das ist kein Luxus: der Kern
+   deckt nur einen schmalen Kegel ab, der Hof dagegen fast alles, was man
+   sieht. Warf nur der Kern Schatten, stand ein Gegenstand im Hoflicht
+   ohne jeden Schatten da — und genau daran erkennt man ein Bild als
+   gerechnet. Ein Punktstrahler braucht dafür nur eine Ansicht, nicht
+   sechs wie eine Punktleuchte; das ist zu bezahlen. */
 LAMPE.castShadow = true;   // auch auf der kleinsten Stufe: sie ist das Licht
-if(quality.shadows){
-  LAMPE.shadow.mapSize.set(1024, 1024);
-  LAMPE.shadow.camera.near = 0.3; LAMPE.shadow.camera.far = 32;
-  LAMPE.shadow.bias = -0.0014;
+HOF.castShadow = true;
+/* Der Versatz muss zum Öffnungswinkel passen. Der Hof deckt über
+   hundert Grad ab; auf derselben Karte liegt sein Bildpunkt damit um ein
+   Vielfaches gröber als der des Kerns, und mit dem kleinen Versatz des
+   Kerns verschattete sich jede Fläche selbst. Im Bild sah das aus wie
+   Baumrinde auf der Tapete — ein Fehler, den man für Textur hält, bis
+   man die Schatten einmal abschaltet und die Fläche glatt dasteht. */
+for(const [l, gr, nb, bi] of [[LAMPE, 2048, 0.045, -0.0015], [HOF, 1536, 0.12, -0.004]]){
+  l.shadow.mapSize.set(gr, gr);
+  l.shadow.camera.near = 0.4; l.shadow.camera.far = 30;
+  l.shadow.bias = bi; l.shadow.normalBias = nb;
+}
+/* Die beiden Ebenen dürfen nicht feststehen. Eine Schattenkarte verteilt
+   ihre Genauigkeit zwischen Nah und Fern; steht Nah bei vierzig
+   Zentimetern und Fern bei dreißig Metern, dann ist sie in jedem Meter
+   dazwischen zu grob — und was näher steht als vierzig Zentimeter fällt
+   ganz heraus und bekommt gar keinen Schatten, sondern Rauschen. Genau
+   das war die vermeintliche Rinde an der Tapete, wenn man dicht davor
+   stand. Beide Ebenen hängen deshalb an dem, was die Linse ohnehin
+   schon misst: wie weit es nach vorn weitergeht. */
+function schattenWeite(){
+  const n = clamp(SICHTWEITE * 0.22, 0.06, 0.5);
+  const f = clamp(SICHTWEITE * 3.2 + 3, 6, 30);
+  for(const l of [LAMPE, HOF]){
+    const c = l.shadow.camera;
+    if(Math.abs(c.near - n) < 0.01 && Math.abs(c.far - f) < 0.4) continue;
+    c.near = n; c.far = f; c.updateProjectionMatrix();
+  }
 }
 scene.add(LAMPE); scene.add(LAMPE.target);
 /* Jede Lampe streut auch zur Seite — ohne das steht man in einem
    schwarzen Loch mit einem Scheinwerfer in der Hand. */
 const NAHLICHT = new THREE.PointLight(0xe8e0cc, 1.1, 0, 2);
 scene.add(NAHLICHT);
+/* ---------- Was die beleuchtete Fläche zurückwirft ----------
+   Das Bild hatte bis hierher einen Fehler, den man nicht benennen kann,
+   aber sofort sieht: eine hell angestrahlte Wand stand neben einem
+   pechschwarzen Boden. So etwas gibt es nicht. Eine Wand, auf der
+   dreihundert Lux liegen, ist selbst eine Leuchte — sie wirft den
+   größten Teil davon in den Raum zurück, und in einem Haus mit hellen
+   Wänden ist dieses Zweitlicht das meiste, was man überhaupt sieht.
+   Fehlt es, sieht jede Taschenlampe aus wie ein Projektor: ein Fleck,
+   und drumherum nichts.
+   Richtig gerechnet wäre das eine Strahlungsbilanz über alle Flächen.
+   Bezahlbar auf einem Telefon ist davon die erste Stufe: zwei
+   Punktleuchten ohne Schatten, die dort sitzen, wo der Kegel auftrifft,
+   und mit der Helligkeit leuchten, die dort tatsächlich ankommt. */
+const RUECK_W = new THREE.PointLight(0xffe8c6, 0, 0, 2);   // von der Wand voraus
+const RUECK_B = new THREE.PointLight(0xffe4bc, 0, 0, 2);   // vom Boden im Kegel
+scene.add(RUECK_W); scene.add(RUECK_B);
 /* Ein müder Kontakt: alle paar Sekunden setzt sie kurz aus. */
 /* ---------- Der Kegel in der Luft ----------
    Das, was einen Lichtkegel echt aussehen lässt, ist nicht die Fläche,
@@ -5226,16 +5607,46 @@ function lampeSchritt(dt, leer){
   HOF.target.updateMatrixWorld();
   LAMPE.target.updateMatrixWorld();
   NAHLICHT.position.copy(camera.position);
+  schattenWeite();
+  insellichtSchritt();
+  schildlichtSchritt();
   /* Leerer Akku heißt: kein Licht mehr. Dann bleibt nur die Nachtsicht,
      und wenn die auch aus ist, bleibt gar nichts. */
   /* Dicht vor einer Fläche nimmt sie sich zurück. Volle Leistung auf eine
      Wand in sechzig Zentimetern ergibt eine weiße Scheibe und sonst
      nichts — das kann auch keine Blende mehr auffangen. */
-  const nah = clamp(SICHTWEITE/3.0, 0.22, 1);
+  const nah = clamp(SICHTWEITE/3.4, 0.14, 1);
   const k = (leer ? 0 : LAMPENZUSTAND.flacker) * nah;
   LAMPE.intensity = 46 * k;
   HOF.intensity = 9 * k;
   NAHLICHT.intensity = 1.1 * k;
+  /* Der Rückwurf. Die Beleuchtungsstärke auf der getroffenen Fläche
+     fällt mit dem Quadrat der Entfernung; was sie zurückwirft, ist
+     davon der Anteil, den ihre Farbe nicht schluckt — bei dieser
+     Tapete gut die Hälfte. Beides zusammen ergibt die Stärke der
+     Zweitleuchte. Sie wird gedeckelt, sonst steht man vor einer Wand
+     in einem halben Meter in einer Lichtkugel. */
+  const dW = Math.max(SICHTWEITE, 0.6);
+  /* Nicht auf die getroffene Fläche setzen. Dort malt sie denselben
+     Fleck ein zweites Mal, und man sieht zwei Lichter übereinander —
+     daran erkennt man sofort, dass gerechnet wurde. Was eine Wand
+     zurückwirft, geht in den Raum, also steht die Zweitleuchte auf
+     halber Strecke und leuchtet von dort aus nach allen Seiten. */
+  RUECK_W.position.copy(_lPos).addScaledVector(_lRicht, dW * 0.5);
+  RUECK_W.position.y -= dW * 0.05;
+  RUECK_W.intensity = Math.min(5.0, 9 / (dW*dW)) * k;
+  /* Der Boden bekommt den Kegel fast immer ab, weil die Lampe nach
+     unten zeigt. Dieser Fleck ist es, der Decke und Seitenwände
+     aufhellt — und das ist der Unterschied zwischen einem Raum und
+     einem Loch. Teppich schluckt mehr als Tapete, also schwächer. */
+  const dB = Math.min(dW, 3.4);
+  RUECK_B.position.copy(_lPos).addScaledVector(_lRicht, dB * 0.45);
+  /* Nicht auf den Teppich legen: dicht über einer Fläche beleuchtet eine
+     Punktleuchte nur einen engen Kreis und macht denselben Fleck noch
+     einmal. Der Rückwurf einer Fläche kommt aus der ganzen Fläche, also
+     sitzt er auf halber Mannshöhe und reicht weit. */
+  RUECK_B.position.y = 0.85;
+  RUECK_B.intensity = Math.min(2.2, 6 / (dB*dB)) * k;
   /* Der Kegel sitzt auf der Lampe und zeigt, wohin sie zeigt. */
   kegel.position.copy(_lPos);
   kegel.quaternion.copy(camera.quaternion);
@@ -5247,14 +5658,10 @@ function updateLights(dt, t, danger){
   for(const f of fixtures){
     let v;
     if(f.dead){
-      /* Eine tote Leuchtstoffröhre ist nicht schwarz. In ihr steht noch
-         Spannung, das Gas glimmt, und alle paar Sekunden zuckt es einmal
-         durch — das ist das, was so eine Etage lebendig macht, ohne dass
-         irgendwo Licht wäre. Zu wenig, um etwas zu beleuchten; genug,
-         damit man es im Dunkeln bemerkt und hinsieht. */
-      const z = Math.sin(t*f.f*0.31 + f.ph) + Math.sin(t*f.f*0.11 + f.ph*2.3);
-      v = 0.012 + 0.010*Math.max(0, z);
-      if(Math.random() < 0.0016) v = 0.09 + Math.random()*0.16;
+      /* Aus ist aus. Die Scheibe bleibt sichtbar — sie ist Kunststoff
+         und nimmt das Licht der Lampe an wie jede andere Fläche —, aber
+         von innen kommt nichts mehr. */
+      v = 0;
     }
     else if(f.broken){
       const s = Math.sin(t*f.f + f.ph) + Math.sin(t*f.f*2.6 + f.ph*1.7);
@@ -5266,7 +5673,10 @@ function updateLights(dt, t, danger){
     if(danger > 0 && Math.random() < 0.25*danger) v *= 0.12;
     if(SCARE.blitz > 0) v = Math.min(2.4, v + 1.6);        // eine Röhre platzt
     f.on = v;
-    f.mesh.material.color.copy(TUBECOL).multiplyScalar(v);
+    /* Nicht mehr die Grundfarbe herunterdrehen — die ist der Kunststoff
+       und bleibt, wie er ist. Was sich ändert, ist allein das, was von
+       innen kommt. */
+    f.mesh.material.emissiveIntensity = v * 2.1;
   }
   sortT -= dt;
   if(sortT <= 0){
@@ -5286,43 +5696,247 @@ function updateLights(dt, t, danger){
 }
 
 /* ---------- Requisiten ---------- */
-function chairMesh(){
-  const g=new THREE.Group(), M=MAT.chair;
-  const add=m=>{ m.castShadow=quality.shadows; g.add(m); return m; };
-  const s=new THREE.Mesh(new THREE.BoxGeometry(.46,.06,.46),M); s.position.y=.44; add(s);
-  const b=new THREE.Mesh(new THREE.BoxGeometry(.46,.5,.05),M); b.position.set(0,.69,-.21); add(b);
-  [[-.19,-.19],[.19,-.19],[-.19,.19],[.19,.19]].forEach(p=>{
-    const l=new THREE.Mesh(new THREE.BoxGeometry(.045,.44,.045),M);
-    l.position.set(p[0],.22,p[1]); add(l);
-  });
+/* Aus vielen kleinen Teilen eine einzige Geometrie machen. Ein Stuhl
+   besteht aus zwei Dutzend Rohrstücken; stünde jedes als eigenes Netz in
+   der Szene, kostete ein Dutzend Stühle mehr Zeichenbefehle als die
+   ganze übrige Halle. Verschmolzen sind es zwei, und alle Stühle
+   zusammen lassen sich dann als Kopien einer Vorlage zeichnen. */
+function verschmelze(teile){
+  let nV = 0, nI = 0;
+  for(const [g] of teile){ nV += g.attributes.position.count; nI += g.index.count; }
+  const pos = new Float32Array(nV*3), nor = new Float32Array(nV*3), uvs = new Float32Array(nV*2);
+  const idx = new Uint32Array(nI);
+  const nm = new THREE.Matrix3(), v = new THREE.Vector3();
+  let vo = 0, io = 0;
+  for(const [g, m] of teile){
+    const P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv;
+    nm.getNormalMatrix(m);
+    for(let i=0;i<P.count;i++){
+      v.fromBufferAttribute(P, i).applyMatrix4(m);
+      pos[(vo+i)*3] = v.x; pos[(vo+i)*3+1] = v.y; pos[(vo+i)*3+2] = v.z;
+      v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize();
+      nor[(vo+i)*3] = v.x; nor[(vo+i)*3+1] = v.y; nor[(vo+i)*3+2] = v.z;
+      if(U){ uvs[(vo+i)*2] = U.getX(i); uvs[(vo+i)*2+1] = U.getY(i); }
+    }
+    const I = g.index;
+    for(let i=0;i<I.count;i++) idx[io+i] = I.getX(i) + vo;
+    vo += P.count; io += I.count;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal',   new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('uv',       new THREE.BufferAttribute(uvs, 2));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.computeBoundingSphere();
   return g;
 }
+/* Eine Lage für ein Teil: Ort, dann Drehung um z, y, x. */
+const _mm = () => new THREE.Matrix4();
+function lage(x, y, z, rx, ry, rz){
+  const m = new THREE.Matrix4();
+  m.makeRotationFromEuler(new THREE.Euler(rx||0, ry||0, rz||0, 'ZYX'));
+  m.setPosition(x, y, z);
+  return m;
+}
+
+/* ---------- Der Stuhl ----------
+   Er bestand aus sechs Kästen: eine Platte, eine Lehne, vier Pfosten.
+   Das liest man im Lichtkegel sofort als Spielzeug. Ein wirklicher
+   Stapelstuhl ist etwas anderes: pro Seite ein Bügel aus Stahlrohr —
+   Vorderbein hoch, über eine Rundung in den Sitzholm, über die zweite
+   Rundung ins Hinterbein —, daran die Lehnenstütze, dazwischen drei
+   Querstreben, und darauf zwei gewölbte Schalen. Die Rundungen sind
+   das, woran man so einen Stuhl erkennt; gerade Pfosten im rechten
+   Winkel gibt es daran nirgends. */
+const RR = 0.0145;                      // Rohrstärke
+const BR = 0.045;                       // Biegeradius an den Ecken
+const SH = 0.440;                       // Sitzhöhe (Oberkante Holm)
+const ST = 0.205;                       // halbe Sitzbreite
+const rohrGer = (len, r) => new THREE.CylinderGeometry(r||RR, r||RR, len, 8, 1);
+function rohrBogen(hin){
+  /* Ein Viertelkreis in der Ebene quer zur Sitzbreite. Nach der Drehung
+     läuft er von senkrecht in waagerecht — genau die Biegung, die ein
+     Rohrbieger macht. */
+  const g = new THREE.TorusGeometry(BR, RR, 7, 9, Math.PI/2);
+  g.rotateY(hin ? -Math.PI/2 : Math.PI/2);
+  return g;
+}
+/* Eine Schale, keine Platte: eine Sitzfläche ist in der Mitte tiefer als
+   am Rand. Diese Mulde fängt Licht anders ein als eine ebene Fläche, und
+   daran erkennt das Auge, dass da jemand gesessen hat. */
+function schaleGeo(b, t, d, woelb, kante){
+  const g = new THREE.BoxGeometry(b, d, t, 9, 1, 9);
+  const p = g.attributes.position;
+  for(let i=0;i<p.count;i++){
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const u = x/(b/2), v = z/(t/2);
+    p.setY(i, y + (u*u + v*v) * woelb);
+    /* Der Rand läuft dünner aus — eine Schale hat keine scharfe Kante. */
+    if(y < 0){
+      const k = 1 - kante*Math.max(u*u, v*v);
+      p.setX(i, x*k); p.setZ(i, z*k);
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+const STUHL_ROHR = (() => {
+  const t = [];
+  const bein = rohrGer(0.400), holm = rohrGer(0.320), stuetze = rohrGer(0.480);
+  const strebe = rohrGer(2*ST - 2*RR, 0.011);
+  const gleiter = new THREE.CylinderGeometry(0.019, 0.016, 0.018, 9);
+  for(const sx of [-ST, ST]){
+    /* Beine: senkrecht, bis unter die Biegung. */
+    t.push([bein, lage(sx, 0.200,  0.205)]);
+    t.push([bein, lage(sx, 0.200, -0.205)]);
+    /* Die beiden Biegungen. Ihr Mittelpunkt liegt um den Biegeradius
+       nach innen und nach unten versetzt. */
+    t.push([rohrBogen(true),  lage(sx, SH-BR,  0.205-BR)]);
+    t.push([rohrBogen(false), lage(sx, SH-BR, -0.205+BR)]);
+    /* Der Sitzholm zwischen den Biegungen, liegend. */
+    t.push([holm, lage(sx, SH, 0, Math.PI/2)]);
+    /* Die Lehnenstütze: setzt am Hinterbein an und steht leicht
+       zurückgeneigt. */
+    t.push([stuetze, lage(sx, 0.628, -0.240, -0.115)]);
+    for(const sz of [0.205, -0.205]) t.push([gleiter, lage(sx, 0.009, sz)]);
+  }
+  /* Drei Querstreben. Ohne sie fällt so ein Stuhl auseinander, und das
+     sieht man ihm an. */
+  t.push([strebe, lage(0, 0.165, -0.205, 0, 0, Math.PI/2)]);
+  t.push([strebe, lage(0, 0.410,  0.190, 0, 0, Math.PI/2)]);
+  t.push([strebe, lage(0, 0.845, -0.266, 0, 0, Math.PI/2)]);
+  return verschmelze(t);
+})();
+const STUHL_SCHALE = (() => {
+  /* Die Wölbung war viel zu tief: die Schale stand mit ihren Rändern
+     sechs Zentimeter über dem Holm in der Luft. Eine Sitzschale ist in
+     der Mitte etwa zwei Zentimeter tiefer als am Rand, nicht mehr —
+     alles darüber liest sich als Schüssel. */
+  const sitz = schaleGeo(0.430, 0.420, 0.022, 0.012, 0.22);
+  /* Die Lehne wird liegend gebaut und dann aufgestellt: so wölbt sie
+     sich zur Seite, wie ein Rücken es braucht, und nicht nach hinten. */
+  const lehne = schaleGeo(0.405, 0.340, 0.020, 0.016, 0.26);
+  return verschmelze([
+    /* Sie liegt auf dem Holm auf, nicht darüber. Der Holm trägt sie bei
+       x gleich plus/minus der halben Sitzbreite; dort hebt die Wölbung
+       die Unterseite schon um gut einen Zentimeter an, und wer das
+       vergisst, lässt die Schale in der Luft schweben — genau das war
+       zu sehen. Also wird von der Oberkante des Holms aus gerechnet und
+       die Wölbung an der Auflagestelle wieder abgezogen. */
+    [sitz,  lage(0, SH + RR - 0.011 - 0.012*(0.205/0.215)*(0.205/0.215), 0.000)],
+    [lehne, lage(0, 0.666, -0.262, Math.PI/2 - 0.115)]
+  ]);
+})();
+
+/* ---------- Der Tisch ----------
+   Ein runder Bistrotisch: Platte mit abgerundeter Kante, eine Säule, und
+   unten ein Kreuzfuß mit vier Armen, die nach außen flacher und schmaler
+   werden. Die Arme sind der Grund, warum so ein Tisch nicht umfällt, und
+   das sieht man ihnen an — deshalb laufen sie aus und enden nicht als
+   Klotz. */
+const TARM_GEO = (() => {
+  const g = new THREE.BoxGeometry(0.300, 0.055, 0.085, 1, 1, 1);
+  const p = g.attributes.position;
+  for(let i=0;i<p.count;i++){
+    if(p.getX(i) > 0){ p.setY(i, p.getY(i)*0.36 - 0.013); p.setZ(i, p.getZ(i)*0.55); }
+  }
+  g.computeVertexNormals();
+  g.translate(0.165, 0.028, 0);
+  return g;
+})();
+const TISCH_ROHR = (() => {
+  const t = [[new THREE.CylinderGeometry(0.042, 0.052, 0.690, 16), lage(0, 0.379, 0)],
+             [new THREE.CylinderGeometry(0.075, 0.062, 0.030, 16), lage(0, 0.052, 0)]];
+  const fuss = new THREE.CylinderGeometry(0.022, 0.026, 0.014, 9);
+  for(let i=0;i<4;i++){
+    const a = i*Math.PI/2;
+    t.push([TARM_GEO, lage(0, 0, 0, 0, a)]);
+    t.push([fuss, lage(Math.cos(a)*0.295, 0.007, -Math.sin(a)*0.295)]);
+  }
+  return verschmelze(t);
+})();
+const TISCH_PLATTE = (() => {
+  const kante = new THREE.TorusGeometry(0.405, 0.013, 7, 30);
+  kante.rotateX(Math.PI/2);
+  return verschmelze([
+    [new THREE.CylinderGeometry(0.405, 0.405, 0.026, 30), lage(0, 0.737, 0)],
+    [kante, lage(0, 0.737, 0)]
+  ]);
+})();
+
 const props = new THREE.Group(); scene.add(props);
+/* Die Lagen der Möbel werden gesammelt und am Ende als Kopien einer
+   Vorlage gezeichnet — ein Zeichenbefehl für alle Stühle statt einer je
+   Rohrstück. */
+const STUHL_LAGEN = [], TISCH_LAGEN = [];
+function stuhlSetzen(x,y,z, ry, rx, rz){ STUHL_LAGEN.push(lage(x,y,z, rx,ry,rz)); }
+function tischSetzen(x,y,z, ry, rx, rz){ TISCH_LAGEN.push(lage(x,y,z, rx,ry,rz)); }
 for(let i=0;i<G*G;i++){
   if(blocked[i] || rnd()>0.09) continue;
   const cx=(i%G)*CS+CS/2, cz=((i/G)|0)*CS+CS/2;
   const ox=(rnd()-0.5)*2.2, oz=(rnd()-0.5)*2.2;
-  const k = rnd();
-  const ch = chairMesh();
-  ch.position.set(cx+ox, 0, cz+oz);
-  ch.rotation.y = rnd()*6.28;
-  if(k<0.20){ ch.rotation.z = Math.PI/2; ch.position.y=0.23; }
-  else if(k<0.30){
-    for(let s=1;s<2+ri(3);s++){
-      const c2=chairMesh(); c2.position.set(cx+ox+(rnd()-.5)*.1, s*0.41, cz+oz+(rnd()-.5)*.1);
-      c2.rotation.y=ch.rotation.y+(rnd()-.5)*0.5; props.add(c2);
-    }
-  } else if(k<0.36){ ch.position.y = WH-0.02; ch.rotation.x = Math.PI; }
-  props.add(ch);
+  const k = rnd(), dreh = rnd()*6.28;
+  if(k<0.20){
+    /* Umgekippt: auf der Seite, und der Rahmen liegt dann auf dem
+       Teppich auf, nicht in ihm. */
+    stuhlSetzen(cx+ox, 0.215, cz+oz, dreh, 0, Math.PI/2);
+  } else if(k<0.30){
+    /* Gestapelt. Ein Stapelstuhl sinkt beim Stapeln ein, deshalb der
+       kleine Höhenabstand und kein ganzer Stuhl. */
+    const n = 2+ri(3);
+    for(let g=0; g<n; g++)
+      stuhlSetzen(cx+ox+(rnd()-.5)*0.06, g*0.098, cz+oz+(rnd()-.5)*0.06,
+                  dreh+(rnd()-.5)*0.12);
+  } else if(k<0.36){
+    stuhlSetzen(cx+ox, WH-0.02, cz+oz, dreh, Math.PI);
+  } else {
+    stuhlSetzen(cx+ox, 0, cz+oz, dreh, 0, (rnd()-0.5)*0.05);
+  }
 }
-for(let i=0;i<Math.round(G*G/9);i++){
+/* Tische, und zwar halb in der Wand. Das ist kein Versehen: an so einem
+   Ort stimmt mit den Dingen etwas nicht, und ein Tisch, der zur Hälfte
+   im Mauerwerk steckt, sagt das deutlicher als jedes Geräusch. Die
+   Hälfte steht ordentlich im Raum — sonst wäre es ein Effekt und keine
+   Beobachtung. */
+for(let gesetzt=0; gesetzt<18; gesetzt++){
+  if(rnd() < 0.55 && segs.length){
+    /* In der Wand: quer zur Wandebene um ein halbes Tischmaß versetzt,
+       mal nach der einen, mal nach der anderen Seite. Nichts davon hängt
+       im rechten Winkel. */
+    const w = pick(segs);
+    const tief = (0.16 + rnd()*0.34) * (rnd()<0.5 ? 1 : -1);
+    const laengs = (rnd()-0.5)*CS*0.7;
+    tischSetzen(w[0] + (w[2]===0 ? laengs : tief),
+                -rnd()*0.06,
+                w[1] + (w[2]===0 ? tief : laengs),
+                rnd()*6.28, 0, (rnd()-0.5)*0.10);
+  } else {
+    const c = pick(FREE);
+    const cx = (c%G)*CS+CS/2, cz = ((c/G)|0)*CS+CS/2;
+    const um = rnd() < 0.18;
+    tischSetzen(cx + (rnd()-0.5)*2.4, um ? 0.41 : 0, cz + (rnd()-0.5)*2.4,
+                rnd()*6.28, 0, um ? Math.PI*0.52 : 0);
+  }
+}
+/* Und jetzt alles auf einmal in die Szene. */
+for(const [geo, mat, lagen] of [[STUHL_ROHR, MAT.rohr, STUHL_LAGEN],
+                                [STUHL_SCHALE, MAT.chair, STUHL_LAGEN],
+                                [TISCH_ROHR, MAT.rohr, TISCH_LAGEN],
+                                [TISCH_PLATTE, MAT.platte, TISCH_LAGEN]]){
+  if(!lagen.length) continue;
+  const im = new THREE.InstancedMesh(geo, mat, lagen.length);
+  lagen.forEach((m,i)=> im.setMatrixAt(i, m));
+  im.castShadow = im.receiveShadow = quality.shadows;
+  props.add(im);
+}
+for(let i=0;i<Math.round(G*G/3.2);i++){   // mehr Spuren: man sieht nur, was im Kegel liegt
   const r0=0.5+rnd()*1.1;
   const st=new THREE.Mesh(new THREE.PlaneGeometry(r0*2, r0*2*(0.7+rnd()*0.6)), MAT.stain);
   st.rotation.x=-Math.PI/2; st.rotation.z=rnd()*6.28;
   st.position.set(rnd()*SPAN, 0.012, rnd()*SPAN);
   props.add(st);
 }
-for(let i=0;i<30;i++){
+for(let i=0;i<95;i++){
   const s = pick(segs);
   const st=new THREE.Mesh(new THREE.PlaneGeometry(0.7+rnd()*1.6, 0.5+rnd()*1.5), MAT.stain);
   const side = rnd()<0.5 ? 0.14 : -0.14;
@@ -5331,6 +5945,131 @@ for(let i=0;i<30;i++){
                   s[1] + (s[2]===0 ? side : (rnd()-0.5)*CS*0.6));
   st.rotation.y = s[2] + (side<0 ? Math.PI : 0);
   props.add(st);
+}
+
+
+/* ---------- Kabel, die von der Decke hängen ----------
+   Ein hängendes Kabel ist die einzige Sache in so einer Halle, die sich
+   von allein bewegt. Und es bewegt sich auf eine Art, die man nicht
+   nachstellen kann, indem man etwas hin- und herschwingen lässt: es ist
+   eine Kette von Massen, jede zieht an der nächsten, und was unten
+   ankommt, läuft erst eine Weile die Kette hinauf und wieder herunter.
+   Deshalb wird hier wirklich gerechnet, und zwar nach Verlet: jeder
+   Punkt merkt sich, wo er im Schritt davor war, und die Differenz ist
+   seine Geschwindigkeit. Danach werden die Abstände zwischen
+   benachbarten Punkten wieder auf die Gliedlänge gezogen, ein paar Mal
+   hintereinander. Das ist die ganze Physik, sie kostet fast nichts, und
+   sie schwingt richtig — auch dann, wenn man im Vorbeigehen daran
+   stößt. */
+const KABEL = [];
+const KABEL_GLIED = 13;                     // Punkte je Kabel
+const KABEL_R = 0.017;      // gut anderthalb Zentimeter: dünner verschwindet es
+{
+  /* Acht Flächen statt sechs: bei sechs war die abgewandte Kante eine
+     gestrichelte Linie, weil jede Facette sechzig Grad breit war. */
+  const geo = new THREE.CylinderGeometry(KABEL_R, KABEL_R, 1, 8, 1, true);
+  geo.translate(0, 0.5, 0);                 // Ansatz im Ursprung
+  var kabelMesh = new THREE.InstancedMesh(geo, MAT.kabel, 26*(KABEL_GLIED-1));
+  kabelMesh.frustumCulled = false;
+  kabelMesh.castShadow = quality.schatten > 1;
+  scene.add(kabelMesh);
+  /* Das Loch, aus dem es kommt: ohne das hängt das Kabel an der Decke,
+     als wäre es angeklebt. */
+  const lochGeo = new THREE.CircleGeometry(0.075, 10);
+  lochGeo.rotateX(Math.PI/2);
+  var lochMesh = new THREE.InstancedMesh(lochGeo, MAT.loch, 26);
+  scene.add(lochMesh);
+}
+{
+  let n = 0;
+  for(let versuch=0; versuch<400 && n<26; versuch++){
+    /* Aus den freien Feldern wählen: das Hindernisraster wird erst
+       später gebaut, wenn alles steht. */
+    const c = pick(FREE);
+    const x = (c%G)*CS + CS/2 + (rnd()-0.5)*2.6;
+    const z = ((c/G)|0)*CS + CS/2 + (rnd()-0.5)*2.6;
+    /* Nicht dort, wo eine Leuchte hängt. */
+    if(fixtures.some(f => Math.abs(f.pos.x-x) < 1.3 && Math.abs(f.pos.z-z) < 1.3)) continue;
+    const L = (0.9 + rnd()*1.7) / (KABEL_GLIED-1);     // Gliedlänge
+    const p = [], q = [];
+    for(let i=0;i<KABEL_GLIED;i++){
+      p.push(new THREE.Vector3(x, WH - 0.02 - i*L, z));
+      q.push(new THREE.Vector3(x, WH - 0.02 - i*L, z));
+    }
+    KABEL.push({ p, q, L, basis:n, ph: rnd()*6.28, ruht:0 });
+    place(lochMesh, n, x, WH - 0.012, z, rnd()*6.28);
+    n++;
+  }
+  lochMesh.count = n;
+  kabelMesh.count = n*(KABEL_GLIED-1);
+}
+const _kA = new THREE.Vector3(), _kB = new THREE.Vector3(), _kQ = new THREE.Quaternion();
+const _kY = new THREE.Vector3(0,1,0), _kS = new THREE.Vector3();
+let kabelRest = 0;
+function kabelSchritt(dt, t){
+  /* Fester Schritt: Verlet mit schwankender Schrittweite pumpt Energie in
+     die Kette, und dann schlackert das Kabel, statt zu schwingen. */
+  const H = 1/60;
+  kabelRest = Math.min(kabelRest + dt, 0.25);
+  let schritte = 0;
+  while(kabelRest >= H && schritte < 4){ kabelRest -= H; schritte++; }
+  const px = camera.position.x, pz = camera.position.z;
+  for(const k of KABEL){
+    const dx0 = k.p[0].x - px, dz0 = k.p[0].z - pz;
+    const weit = dx0*dx0 + dz0*dz0;
+    /* Was man nicht sehen kann, muss auch nicht rechnen. */
+    if(weit > 26*26){ k.ruht = 1; continue; }
+    if(k.ruht){ k.ruht = 0; for(let i=0;i<KABEL_GLIED;i++) k.q[i].copy(k.p[i]); }
+    for(let s=0;s<schritte;s++){
+      /* Ein Hauch Zug in der Luft — so still steht Luft in einem Haus
+         nirgends. Jedes Kabel hat seine eigene Phase, sonst schwingen
+         alle im Gleichtakt und es sieht aus wie ein Vorhang. */
+      const wx = Math.sin(t*0.37 + k.ph)*0.055 + Math.sin(t*1.13 + k.ph*2.1)*0.022;
+      const wz = Math.cos(t*0.29 + k.ph*1.7)*0.055 + Math.cos(t*0.97 + k.ph)*0.022;
+      /* Und wer daran vorbeigeht, stößt es an. */
+      let sx = 0, sz = 0;
+      if(weit < 2.6*2.6){
+        const d = Math.sqrt(weit) || 1e-4;
+        const f = (1 - d/2.6) * 2.4 * Math.min(1, 0.35 + S.speed*0.9);
+        sx = dx0/d * f; sz = dz0/d * f;
+      }
+      for(let i=1;i<KABEL_GLIED;i++){
+        const p = k.p[i], q = k.q[i];
+        const vx = (p.x-q.x)*0.986, vy = (p.y-q.y)*0.986, vz = (p.z-q.z)*0.986;
+        q.copy(p);
+        const unten = i/(KABEL_GLIED-1);       // unten weht es stärker
+        p.x += vx + (wx*unten + sx) * H*H * 60;
+        p.y += vy - 9.81 * H*H;
+        p.z += vz + (wz*unten + sz) * H*H * 60;
+      }
+      /* Die Glieder wieder auf Länge ziehen. Dreimal reicht für ein
+         Kabel; ein Seil, das straff gespannt sein muss, bräuchte mehr. */
+      for(let it=0; it<3; it++){
+        for(let i=1;i<KABEL_GLIED;i++){
+          const a = k.p[i-1], b = k.p[i];
+          const dx = b.x-a.x, dy = b.y-a.y, dz = b.z-a.z;
+          const d = Math.sqrt(dx*dx+dy*dy+dz*dz) || 1e-6;
+          const f = (d - k.L)/d;
+          if(i === 1){ b.x -= dx*f; b.y -= dy*f; b.z -= dz*f; }
+          else {
+            a.x += dx*f*0.5; a.y += dy*f*0.5; a.z += dz*f*0.5;
+            b.x -= dx*f*0.5; b.y -= dy*f*0.5; b.z -= dz*f*0.5;
+          }
+        }
+      }
+    }
+    /* Aus der Punktkette die Glieder bauen: jedes ist ein Zylinder, der
+       vom einen Punkt zum nächsten zeigt. */
+    for(let i=0;i<KABEL_GLIED-1;i++){
+      _kA.copy(k.p[i]); _kB.copy(k.p[i+1]).sub(_kA);
+      const len = _kB.length() || 1e-6;
+      _kQ.setFromUnitVectors(_kY, _kB.divideScalar(len));
+      _kS.set(1, len, 1);
+      kabelMesh.setMatrixAt(k.basis*(KABEL_GLIED-1) + i,
+        m4.compose(_kA, _kQ, _kS));
+    }
+  }
+  kabelMesh.instanceMatrix.needsUpdate = true;
 }
 
 /* ---------- Staub ---------- */
@@ -5850,14 +6589,26 @@ const postMat = new THREE.ShaderMaterial({
     '  float c2 = rand(i+vec2(0.0,1.0)), d = rand(i+vec2(1.0,1.0));',
     '  return mix(mix(a,b,f.x), mix(c2,d,f.x), f.y);',
     '}',
-    'vec3 hi(vec2 p){ return max(texture2D(tDiffuse, clamp(p,0.002,0.998)).rgb - 0.88, 0.0); }',
+/* Der Lichtschein um helle Stellen. Er stand bisher bei einer Schwelle
+   von 0,88 und einem Radius von acht Bildpunkten — damit bekam nur das
+   bekam, was schon fast weiß war, und auch das nur einen engen Saum.
+   Durch eine Linse geht Licht weiter: Eine Deckenleuchte hat einen Hof,
+   der mehrere ihrer eigenen Breiten misst und nach außen hin ganz weich
+   ausläuft. Deshalb jetzt drei Ringe statt zwei, der äußerste
+   siebenmal so weit, und eine Schwelle, die auch eine Röhre erfasst, die
+   nicht ausgebrannt ist. */
+    'vec3 hi(vec2 p){ return max(texture2D(tDiffuse, clamp(p,0.002,0.998)).rgb - 0.82, 0.0); }',
     'vec3 bloom(vec2 p){',
-    '  vec2 r = vec2(0.008,0.011);',
-    '  vec3 s = hi(p+vec2(r.x,0.))+hi(p-vec2(r.x,0.))+hi(p+vec2(0.,r.y))+hi(p-vec2(0.,r.y))',
-    '        + hi(p+r*0.7)+hi(p-r*0.7)+hi(p+vec2(r.x,-r.y)*0.7)+hi(p+vec2(-r.x,r.y)*0.7);',
-    '  vec2 w = r*2.8;',
-    '  s += hi(p+vec2(w.x,0.))+hi(p-vec2(w.x,0.))+hi(p+vec2(0.,w.y))+hi(p-vec2(0.,w.y));',
-    '  return s/12.0;',
+    '  vec2 r = vec2(0.007,0.010);',
+    '  vec3 s = (hi(p+vec2(r.x,0.))+hi(p-vec2(r.x,0.))+hi(p+vec2(0.,r.y))+hi(p-vec2(0.,r.y))',
+    '        + hi(p+r*0.7)+hi(p-r*0.7)+hi(p+vec2(r.x,-r.y)*0.7)+hi(p+vec2(-r.x,r.y)*0.7)) * 1.00;',
+    '  vec2 w = r*2.9;',
+    '  s += (hi(p+vec2(w.x,0.))+hi(p-vec2(w.x,0.))+hi(p+vec2(0.,w.y))+hi(p-vec2(0.,w.y))',
+    '     + hi(p+w*0.7)+hi(p-w*0.7)+hi(p+vec2(w.x,-w.y)*0.7)+hi(p+vec2(-w.x,w.y)*0.7)) * 0.62;',
+    '  vec2 x2 = r*7.4;',
+    '  s += (hi(p+vec2(x2.x,0.))+hi(p-vec2(x2.x,0.))+hi(p+vec2(0.,x2.y))+hi(p-vec2(0.,x2.y))',
+    '     + hi(p+x2*0.7)+hi(p-x2*0.7)) * 0.30;',
+    '  return s/16.4;',
     '}',
     'void main(){',
     '  float V = uVhs;',
@@ -5878,7 +6629,7 @@ const postMat = new THREE.ShaderMaterial({
     '  col.r = texture2D(tDiffuse, uv + vec2(ca,0.0)).r;',
     '  col.g = texture2D(tDiffuse, uv).g;',
     '  col.b = texture2D(tDiffuse, uv - vec2(ca,0.0)).b;',
-    '  col += bloom(uv) * vec3(1.0,0.95,0.80) * 0.75;',
+    '  col += bloom(uv) * vec3(1.0,0.95,0.80) * 0.86;',
     '  float lum = dot(col, vec3(0.299,0.587,0.114));',
     '  col = mix(col, vec3(lum), 0.10*V);',
     '  col *= mix(vec3(1.0), vec3(1.06,1.0,0.86), V);',
@@ -6790,6 +7541,7 @@ function step(dt){
   // Stimmung
   blendeSchritt(dt);
   lampeSchritt(dt, S.battery <= 0);
+  kabelSchritt(dt, S.t);
   updateLights(dt, S.t, S.danger);
   postMat.uniforms.uRed.value = MON.state === 'hunt' ? S.danger*0.20 : 0;
   renderer.toneMappingExposure = CFG.exposure * BLENDE * (1 - S.danger*0.12);
@@ -7124,6 +7876,58 @@ window.FT = {
     }
     if(best){ S.pos.x = best[0]; S.pos.z = best[1]; }
   },
+  /* Was liegt in der Bildmitte? Ohne das rät man beim Nachbessern an
+     Flächen herum, von denen man nicht weiß, aus welchem Stoff sie sind. */
+  treffer(){
+    const r = new THREE.Raycaster();
+    r.setFromCamera(new THREE.Vector2(0,0), camera);
+    /* Staub und Lichtkegel sind keine Flächen — die würde der Strahl
+       sonst als Erstes melden. */
+    const h = r.intersectObjects(scene.children, true)
+      .filter(x => x.object.isMesh && x.object.material && x.object.material.isMeshStandardMaterial);
+    if(!h.length) return null;
+    const o = h[0];
+    const m = Array.isArray(o.object.material) ? o.object.material[0] : o.object.material;
+    let name = '?';
+    for(const [k,v] of Object.entries(MAT)) if(v === m) name = k;
+    return { stoff:name, weg:+o.distance.toFixed(2), netz:o.object.name || o.object.type,
+             normStaerke: m.normalScale ? +m.normalScale.x.toFixed(2) : null,
+             umg: m.envMapIntensity, rau: m.roughness };
+  },
+  /* Wo stehen die Dinge? Ohne das sucht die Prüfung einen Stuhl in
+     einer Halle von vierundachtzig Metern Kantenlänge. */
+  sachen(art){
+    const r = [];
+    const nimm = (lagen, name) => {
+      if(art && art !== name) return;
+      for(const m of lagen) r.push({ art:name, x:+m.elements[12].toFixed(1),
+        y:+m.elements[13].toFixed(2), z:+m.elements[14].toFixed(1) });
+    };
+    nimm(STUHL_LAGEN, 'stuhl'); nimm(TISCH_LAGEN, 'tisch');
+    return r;
+  },
+  /* Die Kamera so vor etwas stellen, dass sie nicht in der Wand steckt
+     und freie Sicht darauf hat. */
+  schau(x, z, abstand, streng){
+    for(let i=0;i<64;i++){
+      const a = i/64*Math.PI*2;
+      for(const r of [abstand||2.0, (abstand||2.0)*1.5, (abstand||2.0)*0.7]){
+        const px = x + Math.cos(a)*r, pz = z + Math.sin(a)*r;
+        if(!freeP(px, pz)) continue;
+        if(streng !== false && !losClear(px, pz, x, z)) continue;
+        S.pos.x = px; S.pos.z = pz;
+        S.yaw = S.yawT = Math.atan2(-(x-px), -(z-pz));
+        S.pitch = S.pitchT = -Math.atan2(1.1, r);
+        return true;
+      }
+    }
+    return false;
+  },
+  schilder(){ return SCHILDER.map(v=>({x:+v.x.toFixed(2), y:+v.y.toFixed(2),
+                                       z:+v.z.toFixed(2), dreh:+v.dreh.toFixed(3)})); },
+  kabelOrte(){ return KABEL.map(k => ({ x:+k.p[0].x.toFixed(1), z:+k.p[0].z.toFixed(1),
+                                        lang:+((KABEL_GLIED-1)*k.L).toFixed(2) })); },
+  MAT, THREE, scene, camera,
   S, IN, MUSIC, SND, MON,
 };
 </script>
