@@ -365,8 +365,13 @@ function satz(name, rx, ry){
    genau eine Platte. Damit sitzt das Raster der Textur auf dem Raster der
    Geometrie, ohne dass irgendwo etwas nachgerechnet werden muss. */
 const DECKE = satz('decke', SPAN/(CS/2), SPAN/(CS/2));
-const WAND  = satz('wand', 2.8, 2.15);       // eine Bahn Tapete, gut anderthalb Meter
-const BODEN = satz('boden', G*3, G*3);       // Teppich, Kachel knapp anderthalb Meter
+/* Die Kacheln waren beide gut anderthalb Meter groß. Das ist der Grund,
+   warum die Wand aus einem halben Meter Abstand wie Rinde aussah und der
+   Teppich wie Filz: alles, was in Wirklichkeit zwei Millimeter misst, war
+   um das Hundertfache aufgeblasen. Eine Tapetenbahn ist einen halben
+   Meter breit, eine Teppichschlinge noch viel kleiner. */
+const WAND  = satz('wand', 6.0, 4.3);        // gut siebzig Zentimeter je Kachel
+const BODEN = satz('boden', G*8, G*8);       // gut fünfzig
 const wallMap  = WAND.farbe;
 const wall2Map = fromFile(A('assets/wall2.jpg'), 1.2, 1.0);
 const floorMap = BODEN.farbe;
@@ -374,7 +379,7 @@ const stainMap = new THREE.CanvasTexture(stainAlpha());
 /* Die Faserkarte darf dichter kacheln als die Farbe: eine Normalenkarte
    hat ihr eigenes Raster, und die Unebenheit soll fein sein, nicht so
    grob wie das Tapetenmuster. */
-const RAUHFASER = faserNormal(512, 5200, 9.5, 0.22, 4.2, 2.8*2.2, 2.15*2.2);
+const RAUHFASER = faserNormal(512, 5200, 9.5, 0.22, 4.2, 6.0*2.2, 4.3*2.2);
 /* ---------- Haut ----------
    Sie war bisher ein reines Schwarz, das kein Licht annimmt: eine flache
    Scherenschnitt-Silhouette, egal wie man hinleuchtet. Das ist genau
@@ -407,7 +412,7 @@ function hautTex(){
 }
 const HAUT_FARBE = fromCanvas(hautTex(), 1, 1);
 const HAUT_NORMAL = faserNormal(512, 2600, 16, 0.30, 5.5, 2, 2);
-const FLOR      = faserNormal(512, 13000, 5.0, 0.20, 4.6, G*3*1.6, G*3*1.6);
+const FLOR      = faserNormal(512, 13000, 5.0, 0.20, 4.6, G*8*1.6, G*8*1.6);
 
 /* Wie stark ein Material die Umgebung annimmt. In einem Haus ohne Strom
    ist das wenig: die Umgebungskarte soll Oberflächen lesbar machen, nicht
@@ -416,9 +421,13 @@ const UMG = 0.11;
 const MAT = {
   /* Tapete. Rauheit und Prägung kommen aus der Aufnahme: sie glänzt
      nicht, aber streifendes Licht arbeitet das Muster heraus. */
+  /* Die Prägung stand viel zu hoch. Raufaser ist einen Drittelmillimeter
+     tief; mit der alten Stärke warf jede Faser bei flach einfallendem
+     Licht einen Schatten wie eine Rinde, und die Wand sah aus wie ein
+     Baumstamm. Was man von Raufaser sieht, ist ein Hauch. */
   wall:  new THREE.MeshStandardMaterial({ map:WAND.farbe, metalness:0,
                                           normalMap:RAUHFASER,
-                                          normalScale:new THREE.Vector2(0.72, 0.72),
+                                          normalScale:new THREE.Vector2(0.30, 0.30),
                                           roughnessMap:WAND.rauheit, roughness:1.0 ,
                                           envMapIntensity:UMG }),
   wall2: new THREE.MeshStandardMaterial({ map:wall2Map, roughness:0.95, metalness:0,
@@ -432,7 +441,7 @@ const MAT = {
      Lichtfleck über den Flor, statt auf einer glatten Platte zu liegen. */
   floor: new THREE.MeshStandardMaterial({ map:BODEN.farbe, metalness:0,
                                           normalMap:FLOR,
-                                          normalScale:new THREE.Vector2(0.75, 0.75),
+                                          normalScale:new THREE.Vector2(0.42, 0.42),
                                           roughnessMap:BODEN.rauheit, roughness:1.0,
                                           envMapIntensity:UMG*0.8 }),
   /* Eine Rasterdecke leuchtet nicht. Hier stand ein Eigenleuchten drin —
@@ -448,6 +457,10 @@ const MAT = {
                                           roughnessMap:DECKE.rauheit, roughness:1.0,
                                           envMapIntensity:UMG }),
   base:  new THREE.MeshStandardMaterial({ color:0xd8cd8e, roughness:0.55, metalness:0.05 }),
+  /* Das Deckengerüst: lackiertes Blech, heller als die Platten und eine
+     Spur glänzend — daran läuft streifendes Licht entlang. */
+  schiene: new THREE.MeshStandardMaterial({ color:0x9c988d, roughness:0.78, metalness:0.05,
+                                          envMapIntensity:UMG }),
   /* Die Wanne innen: lackiertes Blech, matt, hell. */
   hous:  new THREE.MeshStandardMaterial({ color:0xcfcab4, roughness:0.62, metalness:0.1 }),
   /* Der Rahmen außen: dasselbe Blech, nur dunkler, damit die Kante gegen
@@ -456,8 +469,12 @@ const MAT = {
   tube:  new THREE.MeshBasicMaterial({ color:0xfff6e0, fog:true }),
   vent:  new THREE.MeshStandardMaterial({ map:fromCanvas(ventTex(),1,1), roughness:0.7, metalness:0.3 }),
   chair: new THREE.MeshStandardMaterial({ color:0x4b3c20, roughness:0.7, metalness:0.05 }),
-  stain: new THREE.MeshStandardMaterial({ color:0x2e2612, roughness:1, metalness:0,
-                                          alphaMap:stainMap, transparent:true, opacity:0.9,
+  /* Flecken, Ränder, Abriebspuren. In einer hellen Etage genügte ein
+     Hauch; in einer dunklen sieht man sie nur im Lichtkegel, und dort
+     müssen sie dann auch wirklich da sein. Ein Raum ohne Gebrauchsspuren
+     liest sich sofort als gerechnet. */
+  stain: new THREE.MeshStandardMaterial({ color:0x241d10, roughness:0.86, metalness:0,
+                                          alphaMap:stainMap, transparent:true, opacity:1.0,
                                           depthWrite:false, polygonOffset:true,
                                           polygonOffsetFactor:-2, polygonOffsetUnits:-2 }),
   slat:  new THREE.MeshStandardMaterial({ map:fromCanvas(slatTex(),4,1), roughness:0.85, metalness:0.05 }),
@@ -509,7 +526,7 @@ function mitStreuung(mat, wrap){
   };
   mat.customProgramCacheKey = () => 'streuung' + w;
 }
-for(const n of ['wall', 'wall2', 'floor', 'ceil', 'base', 'haut', 'chair', 'door', 'slat'])
+for(const n of ['wall', 'wall2', 'floor', 'ceil', 'base', 'haut', 'chair', 'door', 'slat', 'schiene'])
   if(MAT[n]) mitStreuung(MAT[n], 0.42);
 MAT.floor.envMapIntensity = UMG*0.8;
 
@@ -864,6 +881,13 @@ function losClear(ax,az,bx,bz){
 
 /* ==================== 4  Aufbau der Halle ==================== */
 
+const m4=new THREE.Matrix4(), qt=new THREE.Quaternion(), vv=new THREE.Vector3(), s1=new THREE.Vector3(1,1,1);
+function place(mesh, i, x, y, z, rot){
+  qt.setFromEuler(new THREE.Euler(0, rot, 0));
+  vv.set(x,y,z);
+  mesh.setMatrixAt(i, m4.compose(vv,qt,s1));
+}
+
 const floorM = new THREE.Mesh(new THREE.PlaneGeometry(SPAN,SPAN), MAT.floor);
 floorM.rotation.x = -Math.PI/2; floorM.position.set(SPAN/2, 0, SPAN/2);
 floorM.receiveShadow = true; scene.add(floorM);
@@ -873,16 +897,32 @@ ceilM.receiveShadow = quality.shadows;
 ceilM.rotation.x = Math.PI/2; ceilM.position.set(SPAN/2, WH, SPAN/2);
 scene.add(ceilM);
 
+/* ---------- Das Deckenraster ----------
+   Bis hierher war die Decke eine glatte Platte mit aufgemaltem Raster.
+   Das ist der Grund, warum sie wie eine Tapete an der Decke aussah und
+   nicht wie eine Decke: ein echtes Rasterfeld hängt in einem Gerüst aus
+   T-Schienen, die drei Zentimeter tiefer liegen als die Platten. Dieser
+   eine Zentimeter Tiefe ist das, was das Auge als Decke erkennt — die
+   Schienen fangen streifendes Licht ab, werfen jede ihren eigenen
+   Schattenstrich, und auf einmal hat der Raum oben eine Richtung.
+   Zwei Scharen langer, dünner Leisten, instanziert; Schatten werfen sie
+   nicht, dafür sind sie zu dünn, aber sie nehmen Licht an. */
+const SCHIENE_B = 0.028, SCHIENE_H = 0.035;
+const rasterGeo = new THREE.BoxGeometry(SPAN, SCHIENE_H, SCHIENE_B);
+const nRaster = Math.floor(SPAN/(CS/2)) + 1;
+const rasterMesh = new THREE.InstancedMesh(rasterGeo, MAT.schiene, nRaster*2);
+for(let i=0;i<nRaster;i++){
+  const o = i*(CS/2);
+  place(rasterMesh, i,          SPAN/2, WH - SCHIENE_H/2, o, 0);
+  place(rasterMesh, i+nRaster,  o,      WH - SCHIENE_H/2, SPAN/2, Math.PI/2);
+}
+rasterMesh.receiveShadow = quality.shadows;
+rasterMesh.frustumCulled = false;
+scene.add(rasterMesh);
+
 const segs = [];   // [x, z, rotY]
 for(let y=0;y<G;y++) for(let x=0;x<=G;x++) if(wallV[vi(x,y)]) segs.push([x*CS, y*CS+CS/2, Math.PI/2]);
 for(let y=0;y<=G;y++) for(let x=0;x<G;x++) if(wallHz[hi(x,y)]) segs.push([x*CS+CS/2, y*CS, 0]);
-
-const m4=new THREE.Matrix4(), qt=new THREE.Quaternion(), vv=new THREE.Vector3(), s1=new THREE.Vector3(1,1,1);
-function place(mesh, i, x, y, z, rot){
-  qt.setFromEuler(new THREE.Euler(0, rot, 0));
-  vv.set(x,y,z);
-  mesh.setMatrixAt(i, m4.compose(vv,qt,s1));
-}
 
 const wallMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(CS, WH, 0.24), MAT.wall, segs.length);
 const baseMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(CS, 0.13, 0.32), MAT.base, segs.length);
@@ -1097,22 +1137,71 @@ scene.add(nvLight);
    vorbeigeht. Genau dieses Verhältnis erkennt das Auge als Lampe; eine
    einzelne weiche Keule erkennt es als Aufhellung.
    Der Kern ist warm, wie eine Glühwendel: 2900 Kelvin, nicht weiß. */
-const LAMPE = new THREE.SpotLight(0xffe2ae, 46, 0, 0.34, 0.42, 2);
+/* Der Saum des Kerns war zu knapp: man sah eine Scheibe mit Rand auf der
+   Wand stehen. Eine Glühwendel hat keine Kante — zwischen Kern und Hof
+   liegt ein weiter Übergang. */
+const LAMPE = new THREE.SpotLight(0xffe2ae, 46, 0, 0.40, 0.78, 2);
 /* Der Hof: weit, schwach, und eine Spur kälter — am Reflektorrand
    gestreutes Licht verliert seine wärmsten Anteile. */
 const HOF = new THREE.SpotLight(0xf4ecdc, 9, 0, 0.95, 1.0, 2);
 scene.add(HOF); scene.add(HOF.target);
+/* Beide Leuchten werfen Schatten, und das ist kein Luxus: der Kern
+   deckt nur einen schmalen Kegel ab, der Hof dagegen fast alles, was man
+   sieht. Warf nur der Kern Schatten, stand ein Gegenstand im Hoflicht
+   ohne jeden Schatten da — und genau daran erkennt man ein Bild als
+   gerechnet. Ein Punktstrahler braucht dafür nur eine Ansicht, nicht
+   sechs wie eine Punktleuchte; das ist zu bezahlen. */
 LAMPE.castShadow = true;   // auch auf der kleinsten Stufe: sie ist das Licht
-if(quality.shadows){
-  LAMPE.shadow.mapSize.set(1024, 1024);
-  LAMPE.shadow.camera.near = 0.3; LAMPE.shadow.camera.far = 32;
-  LAMPE.shadow.bias = -0.0014;
+HOF.castShadow = true;
+/* Der Versatz muss zum Öffnungswinkel passen. Der Hof deckt über
+   hundert Grad ab; auf derselben Karte liegt sein Bildpunkt damit um ein
+   Vielfaches gröber als der des Kerns, und mit dem kleinen Versatz des
+   Kerns verschattete sich jede Fläche selbst. Im Bild sah das aus wie
+   Baumrinde auf der Tapete — ein Fehler, den man für Textur hält, bis
+   man die Schatten einmal abschaltet und die Fläche glatt dasteht. */
+for(const [l, gr, nb, bi] of [[LAMPE, 2048, 0.045, -0.0015], [HOF, 1536, 0.12, -0.004]]){
+  l.shadow.mapSize.set(gr, gr);
+  l.shadow.camera.near = 0.4; l.shadow.camera.far = 30;
+  l.shadow.bias = bi; l.shadow.normalBias = nb;
+}
+/* Die beiden Ebenen dürfen nicht feststehen. Eine Schattenkarte verteilt
+   ihre Genauigkeit zwischen Nah und Fern; steht Nah bei vierzig
+   Zentimetern und Fern bei dreißig Metern, dann ist sie in jedem Meter
+   dazwischen zu grob — und was näher steht als vierzig Zentimeter fällt
+   ganz heraus und bekommt gar keinen Schatten, sondern Rauschen. Genau
+   das war die vermeintliche Rinde an der Tapete, wenn man dicht davor
+   stand. Beide Ebenen hängen deshalb an dem, was die Linse ohnehin
+   schon misst: wie weit es nach vorn weitergeht. */
+function schattenWeite(){
+  const n = clamp(SICHTWEITE * 0.22, 0.06, 0.5);
+  const f = clamp(SICHTWEITE * 3.2 + 3, 6, 30);
+  for(const l of [LAMPE, HOF]){
+    const c = l.shadow.camera;
+    if(Math.abs(c.near - n) < 0.01 && Math.abs(c.far - f) < 0.4) continue;
+    c.near = n; c.far = f; c.updateProjectionMatrix();
+  }
 }
 scene.add(LAMPE); scene.add(LAMPE.target);
 /* Jede Lampe streut auch zur Seite — ohne das steht man in einem
    schwarzen Loch mit einem Scheinwerfer in der Hand. */
 const NAHLICHT = new THREE.PointLight(0xe8e0cc, 1.1, 0, 2);
 scene.add(NAHLICHT);
+/* ---------- Was die beleuchtete Fläche zurückwirft ----------
+   Das Bild hatte bis hierher einen Fehler, den man nicht benennen kann,
+   aber sofort sieht: eine hell angestrahlte Wand stand neben einem
+   pechschwarzen Boden. So etwas gibt es nicht. Eine Wand, auf der
+   dreihundert Lux liegen, ist selbst eine Leuchte — sie wirft den
+   größten Teil davon in den Raum zurück, und in einem Haus mit hellen
+   Wänden ist dieses Zweitlicht das meiste, was man überhaupt sieht.
+   Fehlt es, sieht jede Taschenlampe aus wie ein Projektor: ein Fleck,
+   und drumherum nichts.
+   Richtig gerechnet wäre das eine Strahlungsbilanz über alle Flächen.
+   Bezahlbar auf einem Telefon ist davon die erste Stufe: zwei
+   Punktleuchten ohne Schatten, die dort sitzen, wo der Kegel auftrifft,
+   und mit der Helligkeit leuchten, die dort tatsächlich ankommt. */
+const RUECK_W = new THREE.PointLight(0xffe8c6, 0, 0, 2);   // von der Wand voraus
+const RUECK_B = new THREE.PointLight(0xffe4bc, 0, 0, 2);   // vom Boden im Kegel
+scene.add(RUECK_W); scene.add(RUECK_B);
 /* Ein müder Kontakt: alle paar Sekunden setzt sie kurz aus. */
 /* ---------- Der Kegel in der Luft ----------
    Das, was einen Lichtkegel echt aussehen lässt, ist nicht die Fläche,
@@ -1203,16 +1292,44 @@ function lampeSchritt(dt, leer){
   HOF.target.updateMatrixWorld();
   LAMPE.target.updateMatrixWorld();
   NAHLICHT.position.copy(camera.position);
+  schattenWeite();
   /* Leerer Akku heißt: kein Licht mehr. Dann bleibt nur die Nachtsicht,
      und wenn die auch aus ist, bleibt gar nichts. */
   /* Dicht vor einer Fläche nimmt sie sich zurück. Volle Leistung auf eine
      Wand in sechzig Zentimetern ergibt eine weiße Scheibe und sonst
      nichts — das kann auch keine Blende mehr auffangen. */
-  const nah = clamp(SICHTWEITE/3.0, 0.22, 1);
+  const nah = clamp(SICHTWEITE/3.4, 0.14, 1);
   const k = (leer ? 0 : LAMPENZUSTAND.flacker) * nah;
   LAMPE.intensity = 46 * k;
   HOF.intensity = 9 * k;
   NAHLICHT.intensity = 1.1 * k;
+  /* Der Rückwurf. Die Beleuchtungsstärke auf der getroffenen Fläche
+     fällt mit dem Quadrat der Entfernung; was sie zurückwirft, ist
+     davon der Anteil, den ihre Farbe nicht schluckt — bei dieser
+     Tapete gut die Hälfte. Beides zusammen ergibt die Stärke der
+     Zweitleuchte. Sie wird gedeckelt, sonst steht man vor einer Wand
+     in einem halben Meter in einer Lichtkugel. */
+  const dW = Math.max(SICHTWEITE, 0.6);
+  /* Nicht auf die getroffene Fläche setzen. Dort malt sie denselben
+     Fleck ein zweites Mal, und man sieht zwei Lichter übereinander —
+     daran erkennt man sofort, dass gerechnet wurde. Was eine Wand
+     zurückwirft, geht in den Raum, also steht die Zweitleuchte auf
+     halber Strecke und leuchtet von dort aus nach allen Seiten. */
+  RUECK_W.position.copy(_lPos).addScaledVector(_lRicht, dW * 0.5);
+  RUECK_W.position.y -= dW * 0.05;
+  RUECK_W.intensity = Math.min(5.0, 9 / (dW*dW)) * k;
+  /* Der Boden bekommt den Kegel fast immer ab, weil die Lampe nach
+     unten zeigt. Dieser Fleck ist es, der Decke und Seitenwände
+     aufhellt — und das ist der Unterschied zwischen einem Raum und
+     einem Loch. Teppich schluckt mehr als Tapete, also schwächer. */
+  const dB = Math.min(dW, 3.4);
+  RUECK_B.position.copy(_lPos).addScaledVector(_lRicht, dB * 0.45);
+  /* Nicht auf den Teppich legen: dicht über einer Fläche beleuchtet eine
+     Punktleuchte nur einen engen Kreis und macht denselben Fleck noch
+     einmal. Der Rückwurf einer Fläche kommt aus der ganzen Fläche, also
+     sitzt er auf halber Mannshöhe und reicht weit. */
+  RUECK_B.position.y = 0.85;
+  RUECK_B.intensity = Math.min(2.2, 6 / (dB*dB)) * k;
   /* Der Kegel sitzt auf der Lampe und zeigt, wohin sie zeigt. */
   kegel.position.copy(_lPos);
   kegel.quaternion.copy(camera.quaternion);
@@ -1292,14 +1409,14 @@ for(let i=0;i<G*G;i++){
   } else if(k<0.36){ ch.position.y = WH-0.02; ch.rotation.x = Math.PI; }
   props.add(ch);
 }
-for(let i=0;i<Math.round(G*G/9);i++){
+for(let i=0;i<Math.round(G*G/3.2);i++){   // mehr Spuren: man sieht nur, was im Kegel liegt
   const r0=0.5+rnd()*1.1;
   const st=new THREE.Mesh(new THREE.PlaneGeometry(r0*2, r0*2*(0.7+rnd()*0.6)), MAT.stain);
   st.rotation.x=-Math.PI/2; st.rotation.z=rnd()*6.28;
   st.position.set(rnd()*SPAN, 0.012, rnd()*SPAN);
   props.add(st);
 }
-for(let i=0;i<30;i++){
+for(let i=0;i<95;i++){
   const s = pick(segs);
   const st=new THREE.Mesh(new THREE.PlaneGeometry(0.7+rnd()*1.6, 0.5+rnd()*1.5), MAT.stain);
   const side = rnd()<0.5 ? 0.14 : -0.14;
@@ -3101,5 +3218,24 @@ window.FT = {
     }
     if(best){ S.pos.x = best[0]; S.pos.z = best[1]; }
   },
+  /* Was liegt in der Bildmitte? Ohne das rät man beim Nachbessern an
+     Flächen herum, von denen man nicht weiß, aus welchem Stoff sie sind. */
+  treffer(){
+    const r = new THREE.Raycaster();
+    r.setFromCamera(new THREE.Vector2(0,0), camera);
+    /* Staub und Lichtkegel sind keine Flächen — die würde der Strahl
+       sonst als Erstes melden. */
+    const h = r.intersectObjects(scene.children, true)
+      .filter(x => x.object.isMesh && x.object.material && x.object.material.isMeshStandardMaterial);
+    if(!h.length) return null;
+    const o = h[0];
+    const m = Array.isArray(o.object.material) ? o.object.material[0] : o.object.material;
+    let name = '?';
+    for(const [k,v] of Object.entries(MAT)) if(v === m) name = k;
+    return { stoff:name, weg:+o.distance.toFixed(2), netz:o.object.name || o.object.type,
+             normStaerke: m.normalScale ? +m.normalScale.x.toFixed(2) : null,
+             umg: m.envMapIntensity, rau: m.roughness };
+  },
+  MAT, THREE, scene, camera,
   S, IN, MUSIC, SND, MON,
 };
