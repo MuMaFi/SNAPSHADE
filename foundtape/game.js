@@ -422,6 +422,81 @@ const DECKE = (() => {
 const WAND  = satz('wand', 6.0, 4.3);        // gut siebzig Zentimeter je Kachel
 const BODEN = satz('boden', G*8, G*8);       // gut fünfzig
 const wallMap  = WAND.farbe;
+/* ---------- Holz ----------
+   Eine Tischplatte aus einer einzigen Farbe ist das, woran man ein
+   Spielmodell erkennt. Holz hat eine Richtung: die Jahresringe laufen
+   quer über die Platte, und weil ein Stamm nicht rund gewachsen ist,
+   laufen sie nicht gerade, sondern wellig. Dazwischen liegen die Poren
+   als feine Striche in Faserrichtung. Beides wird hier gezeichnet statt
+   geladen: so kachelt es nahtlos, und es kostet keine Datei.
+   Der dunkle Teil eines Rings ist das Spätholz — schmal und scharf
+   begrenzt —, der helle das Frühholz, breit und weich auslaufend.
+   Genau diese Unsymmetrie ist das, was Holz aussehen lässt wie Holz. */
+function holzFeld(s, dunkel){
+  const c = cv(s, s), x = c.getContext('2d');
+  const bild = x.createImageData(s, s);
+  /* Sechsundzwanzig Ringe auf achtzig Zentimeter: so dicht stehen sie
+     in einem Brett. Mit elf sah die Platte aus wie Wasser, nicht wie
+     Holz — und die Wellung war ebenso um ein Vielfaches zu stark. Ein
+     Brett ist aus einem Stamm gesägt, der krumm gewachsen ist, aber
+     nicht geschlängelt. */
+  const RINGE = 26;                 // ganzzahlig, damit die Kachel aufgeht
+  for(let j=0;j<s;j++) for(let i=0;i<s;i++){
+    const u = i/s, v = j/s;
+    const kruemm = Math.sin(u*Math.PI*2)*0.13 + Math.sin(u*Math.PI*4 + 1.3)*0.055
+                 + Math.sin(u*Math.PI*6 + 2.7)*0.022;
+    /* Die Ringe stehen nicht gleich weit auseinander. Ein Baum wächst in
+       einem Jahr schnell und im nächsten langsam, und ein Brett zeigt
+       genau das: mal ein breiter Ring, dann drei schmale. Ohne diese
+       Ungleichheit steht auf der Platte ein geriffeltes Blech. Der
+       Zusatz verschwindet an beiden Kachelrändern, damit die Kachel
+       aufgeht. */
+    const vv = v + Math.sin(v*Math.PI*2)*0.052 + Math.sin(v*Math.PI*6 + 1.1)*0.017
+                 + Math.sin(v*Math.PI*10 + 3.4)*0.006;
+    let r = (vv*RINGE + kruemm) % 1; if(r < 0) r += 1;
+    /* Spätholz: das letzte Fünftel des Rings, dunkel und schmal. */
+    const spaet = Math.pow(Math.max(0, (r - 0.78)/0.22), 0.7);
+    /* Frühholz: weicher Verlauf über den Rest. */
+    const frueh = Math.pow(Math.max(0, 1 - r/0.78), 1.6)*0.35;
+    /* Und ein Rest Unruhe in Faserrichtung, damit kein Ring dem
+       anderen gleicht. */
+    const un = Math.sin(u*Math.PI*2*23 + v*41)*0.5 + Math.sin(u*Math.PI*2*57 + 2.1)*0.5;
+    let h = 0.64 + frueh - spaet*0.21 + un*0.028;
+    h = Math.max(0, Math.min(1, h));
+    const k = (j*s+i)*4;
+    /* Die Farbe eines Holzes liegt nicht auf einer Grauachse: je dunkler
+       die Stelle, desto röter wird sie. */
+    bild.data[k]   = Math.round((dunkel ? 112 : 190) * h + 30);
+    bild.data[k+1] = Math.round((dunkel ?  86 : 148) * h + 22);
+    bild.data[k+2] = Math.round((dunkel ?  58 : 100) * h + 14);
+    bild.data[k+3] = 255;
+  }
+  x.putImageData(bild, 0, 0);
+  /* Die Poren: kurze Striche in Faserrichtung, über die Kante hinaus
+     gezeichnet, damit die Kachel nahtlos bleibt. */
+  x.lineCap = 'round';
+  for(let i=0;i<2600;i++){
+    const px = Math.random()*s, py = Math.random()*s;
+    const l = 3 + Math.random()*22;
+    x.strokeStyle = 'rgba(28,16,6,' + (0.05 + Math.random()*0.13) + ')';
+    x.lineWidth = 0.7 + Math.random()*1.0;
+    for(const [ox,oy] of [[0,0],[s,0],[-s,0],[0,s],[0,-s]]){
+      x.beginPath(); x.moveTo(px+ox, py+oy); x.lineTo(px+ox+l, py+oy); x.stroke();
+    }
+  }
+  return c;
+}
+const HOLZ = (() => {
+  const feld = holzFeld(512, true);
+  const farbe = fromCanvas(feld, 1, 1);
+  /* Die Poren liegen tiefer als die Fläche — bei streifendem Licht ist
+     das alles, was man von der Maserung körperlich sieht. */
+  const normal = new THREE.CanvasTexture(normalAus(feld, 1.4));
+  normal.wrapS = normal.wrapT = THREE.RepeatWrapping;
+  normal.encoding = THREE.LinearEncoding; normal.anisotropy = ANISO;
+  return { farbe, normal };
+})();
+
 const wall2Map = fromFile(A('assets/wall2.jpg'), 1.2, 1.0);
 const floorMap = BODEN.farbe;
 const stainMap = new THREE.CanvasTexture(stainAlpha());
@@ -535,7 +610,10 @@ const MAT = {
                                           envMapIntensity:UMG }),
   /* Tischplatte: helles Schichtstoff-Laminat, glatt genug, dass eine
      Lampe darauf einen weichen Schein hinterlässt. */
-  platte: new THREE.MeshStandardMaterial({ color:0x7d7667, roughness:0.34, metalness:0.04,
+  platte: new THREE.MeshStandardMaterial({ map:HOLZ.farbe, color:0xb4ab9c,
+                                          normalMap:HOLZ.normal,
+                                          normalScale:new THREE.Vector2(0.11, 0.11),
+                                          roughness:0.38, metalness:0.0,
                                           envMapIntensity:UMG }),
   /* Gummikabel: fast schwarz, aber nicht ganz — und ein Rest Glanz, denn
      Gummi ist nie völlig stumpf. */
@@ -1612,8 +1690,13 @@ const STUHL_SCHALE = (() => {
      sich zur Seite, wie ein Rücken es braucht, und nicht nach hinten. */
   const lehne = schaleGeo(0.405, 0.340, 0.020, 0.016, 0.26);
   return verschmelze([
-    /* Sie liegt auf dem Holm auf, nicht darin. */
-    [sitz,  lage(0, SH + 0.026, 0.000)],
+    /* Sie liegt auf dem Holm auf, nicht darüber. Der Holm trägt sie bei
+       x gleich plus/minus der halben Sitzbreite; dort hebt die Wölbung
+       die Unterseite schon um gut einen Zentimeter an, und wer das
+       vergisst, lässt die Schale in der Luft schweben — genau das war
+       zu sehen. Also wird von der Oberkante des Holms aus gerechnet und
+       die Wölbung an der Auflagestelle wieder abgezogen. */
+    [sitz,  lage(0, SH + RR - 0.011 - 0.012*(0.205/0.215)*(0.205/0.215), 0.000)],
     [lehne, lage(0, 0.666, -0.262, Math.PI/2 - 0.115)]
   ]);
 })();
