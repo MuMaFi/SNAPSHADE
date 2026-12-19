@@ -4316,6 +4316,63 @@ const ceilMap  = fromCanvas(ceilTex(), G, G);
    arbeitet streifendes Licht die Struktur heraus, statt sie abzubilden.
    Das Material ist gemeinfrei (ambientCG, CC0).
    Ein Satz sind drei Karten, die sich dasselbe Raster teilen. */
+/* ---------- Rauhfaser ----------
+   Eine Aufnahme gibt die Farbe, aber die Unebenheit, auf die es im
+   Streiflicht ankommt, ist darin zu fein. Deshalb wird sie hier gerechnet:
+   ein Feld aus kurzen Fasern, heller und dunkler durcheinander, daraus
+   über die Steigung eine Normalenkarte. Genau das macht Rauhfaser aus —
+   man sieht sie erst, wenn Licht flach darüber streicht, und dann sofort.
+   Über die Kante hinaus gezeichnet und gekachelt wiederholt, damit keine
+   Naht entsteht. */
+function faserFeld(s, fasern, laenge, deckung){
+  const c = cv(s,s), x = c.getContext('2d');
+  x.fillStyle = '#808080'; x.fillRect(0,0,s,s);
+  x.lineCap = 'round';
+  for(let i=0;i<fasern;i++){
+    const px = Math.random()*s, py = Math.random()*s;
+    const a = Math.random()*Math.PI*2;
+    const l = laenge*(0.45 + Math.random());
+    const hell = Math.random() < 0.5;
+    x.strokeStyle = (hell ? 'rgba(255,255,255,' : 'rgba(0,0,0,') + deckung + ')';
+    x.lineWidth = 0.8 + Math.random()*1.4;
+    for(const [ox,oy] of [[0,0],[s,0],[-s,0],[0,s],[0,-s]]){
+      x.beginPath();
+      x.moveTo(px+ox, py+oy);
+      x.lineTo(px+ox + Math.cos(a)*l, py+oy + Math.sin(a)*l);
+      x.stroke();
+    }
+  }
+  return c;
+}
+function normalAus(hoehe, staerke){
+  const s = hoehe.width;
+  const q = hoehe.getContext('2d').getImageData(0,0,s,s).data;
+  const z = cv(s,s), zx = z.getContext('2d');
+  const bild = zx.createImageData(s,s);
+  const h = (i,j) => q[((((j%s)+s)%s)*s + (((i%s)+s)%s))*4] / 255;
+  for(let j=0;j<s;j++) for(let i=0;i<s;i++){
+    const dx = (h(i+1,j) - h(i-1,j)) * staerke;
+    const dy = (h(i,j+1) - h(i,j-1)) * staerke;
+    const nx = -dx, ny = -dy;
+    const l = Math.sqrt(nx*nx + ny*ny + 1);
+    const k = (j*s+i)*4;
+    bild.data[k]   = (nx/l*0.5 + 0.5)*255;
+    bild.data[k+1] = (ny/l*0.5 + 0.5)*255;
+    bild.data[k+2] = (1/l*0.5 + 0.5)*255;
+    bild.data[k+3] = 255;
+  }
+  zx.putImageData(bild, 0, 0);
+  return z;
+}
+function faserNormal(s, fasern, laenge, deckung, staerke, rx, ry){
+  const t = new THREE.CanvasTexture(normalAus(faserFeld(s, fasern, laenge, deckung), staerke));
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(rx, ry);
+  t.encoding = THREE.LinearEncoding;      // Normalen sind keine Farben
+  t.anisotropy = ANISO;
+  return t;
+}
+
 function satz(name, rx, ry){
   const f = n => fromFile(A('assets/tex/' + name + '_' + n + '.jpg'), rx, ry);
   const farbe = f('color'), normal = f('normal'), rauheit = f('rough');
@@ -4333,6 +4390,11 @@ const wallMap  = WAND.farbe;
 const wall2Map = fromFile(A('assets/wall2.jpg'), 1.2, 1.0);
 const floorMap = BODEN.farbe;
 const stainMap = new THREE.CanvasTexture(stainAlpha());
+/* Die Faserkarte darf dichter kacheln als die Farbe: eine Normalenkarte
+   hat ihr eigenes Raster, und die Unebenheit soll fein sein, nicht so
+   grob wie das Tapetenmuster. */
+const RAUHFASER = faserNormal(512, 5200, 9.5, 0.22, 4.2, 2.8*2.2, 2.15*2.2);
+const FLOR      = faserNormal(512, 13000, 5.0, 0.20, 4.6, G*3*1.6, G*3*1.6);
 
 /* Wie stark ein Material die Umgebung annimmt. In einem Haus ohne Strom
    ist das wenig: die Umgebungskarte soll Oberflächen lesbar machen, nicht
@@ -4342,8 +4404,8 @@ const MAT = {
   /* Tapete. Rauheit und Prägung kommen aus der Aufnahme: sie glänzt
      nicht, aber streifendes Licht arbeitet das Muster heraus. */
   wall:  new THREE.MeshStandardMaterial({ map:WAND.farbe, metalness:0,
-                                          normalMap:WAND.normal,
-                                          normalScale:new THREE.Vector2(0.8, 0.8),
+                                          normalMap:RAUHFASER,
+                                          normalScale:new THREE.Vector2(0.72, 0.72),
                                           roughnessMap:WAND.rauheit, roughness:1.0 ,
                                           envMapIntensity:UMG }),
   wall2: new THREE.MeshStandardMaterial({ map:wall2Map, roughness:0.95, metalness:0,
@@ -4356,8 +4418,8 @@ const MAT = {
   /* Teppich. Die Fasern stehen in der Normalenkarte; dadurch wandert der
      Lichtfleck über den Flor, statt auf einer glatten Platte zu liegen. */
   floor: new THREE.MeshStandardMaterial({ map:BODEN.farbe, metalness:0,
-                                          normalMap:BODEN.normal,
-                                          normalScale:new THREE.Vector2(0.7, 0.7),
+                                          normalMap:FLOR,
+                                          normalScale:new THREE.Vector2(0.75, 0.75),
                                           roughnessMap:BODEN.rauheit, roughness:1.0,
                                           envMapIntensity:UMG*0.8 }),
   /* Eine Rasterdecke leuchtet nicht. Hier stand ein Eigenleuchten drin —
@@ -4399,6 +4461,17 @@ const MAT = {
   signOff: new THREE.MeshBasicMaterial({ color:0x3a1414, fog:false }),
   photo: new THREE.MeshStandardMaterial({ map:fromFile(A('assets/photo.jpg'),1,1), roughness:0.8, metalness:0 })
 };
+/* Jedes Material bekommt dieselbe Umgebungsstärke. Vorher stand sie nur
+   bei Wand, Boden und Decke — alle anderen, also Sockelleisten,
+   Leuchtenrahmen, Stühle, Heizkörper, bekamen den vollen Wert und damit
+   das Neunfache. Darum glühten die Umrandungen im Dunkeln weiter, auch
+   wenn kein Licht hinkam. Es reicht nicht, die großen Flächen zu
+   bedienen; was einer bekommt, müssen alle bekommen. */
+for(const m of Object.values(MAT)){
+  if(m && m.isMeshStandardMaterial) m.envMapIntensity = UMG;
+}
+MAT.floor.envMapIntensity = UMG*0.8;
+
 const TUBECOL = new THREE.Color(2.15, 1.98, 1.6);
 
 /* ================= 3  Grundriss, Begehbarkeit, Wegfindung ================= */
@@ -5088,7 +5161,16 @@ let sortT = 0;
 function updateLights(dt, t, danger){
   for(const f of fixtures){
     let v;
-    if(f.dead) v = 0;
+    if(f.dead){
+      /* Eine tote Leuchtstoffröhre ist nicht schwarz. In ihr steht noch
+         Spannung, das Gas glimmt, und alle paar Sekunden zuckt es einmal
+         durch — das ist das, was so eine Etage lebendig macht, ohne dass
+         irgendwo Licht wäre. Zu wenig, um etwas zu beleuchten; genug,
+         damit man es im Dunkeln bemerkt und hinsieht. */
+      const z = Math.sin(t*f.f*0.31 + f.ph) + Math.sin(t*f.f*0.11 + f.ph*2.3);
+      v = 0.012 + 0.010*Math.max(0, z);
+      if(Math.random() < 0.0016) v = 0.09 + Math.random()*0.16;
+    }
     else if(f.broken){
       const s = Math.sin(t*f.f + f.ph) + Math.sin(t*f.f*2.6 + f.ph*1.7);
       v = s > 0.75 ? 1 : (Math.random()<0.28 ? 0.45 : 0.02);
@@ -5110,7 +5192,10 @@ function updateLights(dt, t, danger){
     const f = fixtures[i], pl = rig[i];
     if(!f){ pl.intensity = 0; continue; }
     pl.position.copy(f.pos);
-    pl.intensity = CFG.lightPower * f.on;
+    /* Das Glimmen einer toten Röhre wirft kein Licht in den Raum — es ist
+       nur zu sehen. Sonst stünde wieder eine helle Lampe über einem
+       dunklen Boden. */
+    pl.intensity = f.dead ? 0 : CFG.lightPower * f.on;
     pl.color.setHex(danger > 0.5 ? 0xff6a34 : 0xffd894);
   }
 }
