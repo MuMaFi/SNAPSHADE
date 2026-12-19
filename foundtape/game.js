@@ -583,7 +583,7 @@ const MAT = {
   base:  new THREE.MeshStandardMaterial({ color:0xd8cd8e, roughness:0.55, metalness:0.05 }),
   /* Das Deckengerüst: lackiertes Blech, heller als die Platten und eine
      Spur glänzend — daran läuft streifendes Licht entlang. */
-  schiene: new THREE.MeshStandardMaterial({ color:0x9c988d, roughness:0.78, metalness:0.05,
+  schiene: new THREE.MeshStandardMaterial({ color:0x78756c, roughness:0.82, metalness:0.04,
                                           envMapIntensity:UMG }),
   /* Die Wanne innen: lackiertes Blech, matt, hell. */
   hous:  new THREE.MeshStandardMaterial({ color:0xcfcab4, roughness:0.62, metalness:0.1 }),
@@ -1093,6 +1093,19 @@ wallMesh.castShadow = wallMesh.receiveShadow = quality.shadows;
 baseMesh.receiveShadow = quality.shadows;
 scene.add(wallMesh, baseMesh);
 
+/* ---------- Der Randwinkel ----------
+   Dort, wo eine Wand an eine Rasterdecke stößt, sitzt immer ein Winkel
+   aus lackiertem Blech: auf ihm liegt die äußerste Reihe Platten auf.
+   Er ist zwei Zentimeter hoch und steht einen Zentimeter vor — und
+   genau dieser Zentimeter ist das, was einen Raum gebaut aussehen lässt
+   statt zusammengesteckt. Ohne ihn stößt die Wandfläche stumpf an die
+   Deckenfläche, und man sieht die Naht als Strich, nicht als Kante. */
+const winkelMesh = new THREE.InstancedMesh(
+  new THREE.BoxGeometry(CS, 0.030, 0.24 + 0.030), MAT.schiene, segs.length);
+segs.forEach((w,i)=> place(winkelMesh, i, w[0], WH - 0.045, w[1], w[2]));
+winkelMesh.receiveShadow = quality.shadows;
+scene.add(winkelMesh);
+
 /* Die Kantenschatten sind raus. Ein Streifen, der um jede Wand
    herumläuft, ist kein Schatten: er liegt überall gleich, egal wo das
    Licht herkommt, und genau das sieht man. Was hier Schatten wirft,
@@ -1108,6 +1121,15 @@ PILLARS.forEach((p,i)=>{
 pilMesh.count = pilBase.count = PILLARS.length;
 pilMesh.castShadow = pilMesh.receiveShadow = quality.shadows;
 scene.add(pilMesh, pilBase);
+/* Derselbe Winkel läuft oben um jeden Pfeiler. */
+{
+  const pw = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(PW + 0.060, 0.030, PW + 0.060), MAT.schiene,
+    Math.max(1, PILLARS.length));
+  PILLARS.forEach((p,i)=> place(pw, i, p[0]*CS+CS/2, WH - 0.045, p[1]*CS+CS/2, 0));
+  pw.count = PILLARS.length;
+  scene.add(pw);
+}
 
 /* ---------- Deckenleuchten, mit toten Zonen ---------- */
 /* Eine Deckenkachel ist hier 2,10 m groß (eine Rasterzelle von 4,20 m,
@@ -1228,6 +1250,87 @@ housingMesh(panHous,  housP);
     im.count = k;
     scene.add(im);
   }
+}
+
+/* ---------- Notausgangsschilder ----------
+   Das einzige, was in einer Etage ohne Strom noch leuchtet. Ein solches
+   Schild hat seinen eigenen Akku — deshalb hängt es nach Jahren immer
+   noch grün in der Dunkelheit, während jede Röhne darüber tot ist. Das
+   ist nicht nur stimmig, es ist auch das Einzige, woran man sich in
+   einer schwarzen Halle ausrichten kann: man sieht in der Ferne ein
+   kleines grünes Rechteck und geht darauf zu.
+   Sie hängen in den toten Zonen — in einer beleuchteten Insel fielen
+   sie gar nicht auf. */
+const SCHILDER = [];
+function schildTex(){
+  const c = cv(128, 64), x = c.getContext('2d');
+  x.fillStyle = '#0f8f3c'; x.fillRect(0,0,128,64);
+  x.fillStyle = '#e8f6ea';
+  /* Die laufende Gestalt: Kopf, Rumpf, Beine, Arm. Grob, aber auf
+     zwanzig Meter ist genau das zu sehen. */
+  x.beginPath(); x.arc(44, 18, 6.5, 0, 6.2832); x.fill();
+  x.beginPath();
+  x.moveTo(40,26); x.lineTo(52,30); x.lineTo(49,41); x.lineTo(57,52);
+  x.lineTo(52,55); x.lineTo(42,45); x.lineTo(36,53); x.lineTo(31,50);
+  x.lineTo(37,38); x.lineTo(34,30); x.closePath(); x.fill();
+  /* Der Pfeil nach rechts. */
+  x.beginPath();
+  x.moveTo(76,32); x.lineTo(98,32); x.lineTo(98,24); x.lineTo(114,36);
+  x.lineTo(98,48); x.lineTo(98,40); x.lineTo(76,40); x.closePath(); x.fill();
+  /* Die Scheibe ist nicht makellos: Staub und ein Sprung. */
+  x.fillStyle = 'rgba(0,0,0,0.16)';
+  for(let i=0;i<90;i++) x.fillRect(Math.random()*128, Math.random()*64,
+                                   1+Math.random()*4, 1+Math.random()*2);
+  return c;
+}
+{
+  const tex = fromCanvas(schildTex(), 1, 1);
+  /* Ein Notzeichen ist eine Leuchte, keine angestrahlte Tafel. Seine
+     Farbe liegt deshalb über eins: dann steht es nach dem Tonwertabgleich
+     als Helles im Bild, statt mit der Blende mitzusinken. Und es
+     durchläuft den Abgleich, damit es bei weit offener Blende wirklich
+     blendet und bei geschlossener nur glimmt — wie alles andere auch. */
+  const mat = new THREE.MeshBasicMaterial({ map:tex, fog:true, toneMapped:true,
+                                            color:new THREE.Color(3.4, 3.4, 3.4) });
+  const geo = new THREE.PlaneGeometry(0.42, 0.21);
+  const kasten = new THREE.BoxGeometry(0.44, 0.23, 0.045);
+  const kmat = new THREE.MeshStandardMaterial({ color:0x4a4c48, roughness:0.6,
+                                                metalness:0.2, envMapIntensity:UMG });
+  for(let versuch=0, n=0; versuch<400 && n<9; versuch++){
+    const w = pick(segs);
+    if(imLicht(w[0], w[1])) continue;
+    const seite = rnd()<0.5 ? 1 : -1;
+    const ab = 0.135 * seite;
+    const hoch = WH - 0.42;
+    const px = w[0] + (w[2]===0 ? (rnd()-0.5)*CS*0.5 : ab);
+    const pz = w[1] + (w[2]===0 ? ab : (rnd()-0.5)*CS*0.5);
+    const dreh = w[2] + (seite < 0 ? Math.PI : 0);
+    const k = new THREE.Mesh(kasten, kmat);
+    k.position.set(px, hoch, pz); k.rotation.y = dreh; scene.add(k);
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(px + Math.sin(dreh)*0.025, hoch, pz + Math.cos(dreh)*0.025);
+    m.rotation.y = dreh;
+    scene.add(m);
+    const v = new THREE.Vector3(px, hoch, pz); v.dreh = dreh;
+    SCHILDER.push(v);
+    n++;
+  }
+}
+/* Ein einziges grünes Licht, das dem nächstgelegenen Schild folgt. Ein
+   Notzeichen wirft fast nichts in den Raum — aber eben nicht nichts,
+   und eine Lampe, die leuchtet, ohne irgendwo anzukommen, ist genau
+   der Fehler, den man sofort sieht. */
+const SCHILDLICHT = new THREE.PointLight(0x3cff86, 0, 0, 2);
+scene.add(SCHILDLICHT);
+function schildlichtSchritt(){
+  let nah = null, nd = 1e9;
+  for(const v of SCHILDER){
+    const q = v.distanceToSquared(camera.position);
+    if(q < nd){ nd = q; nah = v; }
+  }
+  if(!nah || nd > 20*20){ SCHILDLICHT.intensity = 0; return; }
+  SCHILDLICHT.position.copy(nah);
+  SCHILDLICHT.intensity = 0.95;
 }
 
 for(let i=0;i<Math.round(G*G/26);i++){
@@ -1483,6 +1586,7 @@ function lampeSchritt(dt, leer){
   NAHLICHT.position.copy(camera.position);
   schattenWeite();
   insellichtSchritt();
+  schildlichtSchritt();
   /* Leerer Akku heißt: kein Licht mehr. Dann bleibt nur die Nachtsicht,
      und wenn die auch aus ist, bleibt gar nichts. */
   /* Dicht vor einer Fläche nimmt sie sich zurück. Volle Leistung auf eine
@@ -2462,14 +2566,26 @@ const postMat = new THREE.ShaderMaterial({
     '  float c2 = rand(i+vec2(0.0,1.0)), d = rand(i+vec2(1.0,1.0));',
     '  return mix(mix(a,b,f.x), mix(c2,d,f.x), f.y);',
     '}',
-    'vec3 hi(vec2 p){ return max(texture2D(tDiffuse, clamp(p,0.002,0.998)).rgb - 0.88, 0.0); }',
+/* Der Lichtschein um helle Stellen. Er stand bisher bei einer Schwelle
+   von 0,88 und einem Radius von acht Bildpunkten — damit bekam nur das
+   bekam, was schon fast weiß war, und auch das nur einen engen Saum.
+   Durch eine Linse geht Licht weiter: Eine Deckenleuchte hat einen Hof,
+   der mehrere ihrer eigenen Breiten misst und nach außen hin ganz weich
+   ausläuft. Deshalb jetzt drei Ringe statt zwei, der äußerste
+   siebenmal so weit, und eine Schwelle, die auch eine Röhre erfasst, die
+   nicht ausgebrannt ist. */
+    'vec3 hi(vec2 p){ return max(texture2D(tDiffuse, clamp(p,0.002,0.998)).rgb - 0.82, 0.0); }',
     'vec3 bloom(vec2 p){',
-    '  vec2 r = vec2(0.008,0.011);',
-    '  vec3 s = hi(p+vec2(r.x,0.))+hi(p-vec2(r.x,0.))+hi(p+vec2(0.,r.y))+hi(p-vec2(0.,r.y))',
-    '        + hi(p+r*0.7)+hi(p-r*0.7)+hi(p+vec2(r.x,-r.y)*0.7)+hi(p+vec2(-r.x,r.y)*0.7);',
-    '  vec2 w = r*2.8;',
-    '  s += hi(p+vec2(w.x,0.))+hi(p-vec2(w.x,0.))+hi(p+vec2(0.,w.y))+hi(p-vec2(0.,w.y));',
-    '  return s/12.0;',
+    '  vec2 r = vec2(0.007,0.010);',
+    '  vec3 s = (hi(p+vec2(r.x,0.))+hi(p-vec2(r.x,0.))+hi(p+vec2(0.,r.y))+hi(p-vec2(0.,r.y))',
+    '        + hi(p+r*0.7)+hi(p-r*0.7)+hi(p+vec2(r.x,-r.y)*0.7)+hi(p+vec2(-r.x,r.y)*0.7)) * 1.00;',
+    '  vec2 w = r*2.9;',
+    '  s += (hi(p+vec2(w.x,0.))+hi(p-vec2(w.x,0.))+hi(p+vec2(0.,w.y))+hi(p-vec2(0.,w.y))',
+    '     + hi(p+w*0.7)+hi(p-w*0.7)+hi(p+vec2(w.x,-w.y)*0.7)+hi(p+vec2(-w.x,w.y)*0.7)) * 0.62;',
+    '  vec2 x2 = r*7.4;',
+    '  s += (hi(p+vec2(x2.x,0.))+hi(p-vec2(x2.x,0.))+hi(p+vec2(0.,x2.y))+hi(p-vec2(0.,x2.y))',
+    '     + hi(p+x2*0.7)+hi(p-x2*0.7)) * 0.30;',
+    '  return s/16.4;',
     '}',
     'void main(){',
     '  float V = uVhs;',
@@ -2490,7 +2606,7 @@ const postMat = new THREE.ShaderMaterial({
     '  col.r = texture2D(tDiffuse, uv + vec2(ca,0.0)).r;',
     '  col.g = texture2D(tDiffuse, uv).g;',
     '  col.b = texture2D(tDiffuse, uv - vec2(ca,0.0)).b;',
-    '  col += bloom(uv) * vec3(1.0,0.95,0.80) * 0.75;',
+    '  col += bloom(uv) * vec3(1.0,0.95,0.80) * 0.86;',
     '  float lum = dot(col, vec3(0.299,0.587,0.114));',
     '  col = mix(col, vec3(lum), 0.10*V);',
     '  col *= mix(vec3(1.0), vec3(1.06,1.0,0.86), V);',
@@ -3769,12 +3885,13 @@ window.FT = {
   },
   /* Die Kamera so vor etwas stellen, dass sie nicht in der Wand steckt
      und freie Sicht darauf hat. */
-  schau(x, z, abstand){
+  schau(x, z, abstand, streng){
     for(let i=0;i<64;i++){
       const a = i/64*Math.PI*2;
       for(const r of [abstand||2.0, (abstand||2.0)*1.5, (abstand||2.0)*0.7]){
         const px = x + Math.cos(a)*r, pz = z + Math.sin(a)*r;
-        if(!freeP(px, pz) || !losClear(px, pz, x, z)) continue;
+        if(!freeP(px, pz)) continue;
+        if(streng !== false && !losClear(px, pz, x, z)) continue;
         S.pos.x = px; S.pos.z = pz;
         S.yaw = S.yawT = Math.atan2(-(x-px), -(z-pz));
         S.pitch = S.pitchT = -Math.atan2(1.1, r);
@@ -3783,6 +3900,8 @@ window.FT = {
     }
     return false;
   },
+  schilder(){ return SCHILDER.map(v=>({x:+v.x.toFixed(2), y:+v.y.toFixed(2),
+                                       z:+v.z.toFixed(2), dreh:+v.dreh.toFixed(3)})); },
   kabelOrte(){ return KABEL.map(k => ({ x:+k.p[0].x.toFixed(1), z:+k.p[0].z.toFixed(1),
                                         lang:+((KABEL_GLIED-1)*k.L).toFixed(2) })); },
   MAT, THREE, scene, camera,
