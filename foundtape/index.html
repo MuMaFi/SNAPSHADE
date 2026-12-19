@@ -333,7 +333,7 @@
   <div class="row">
     <button class="chip" data-q="low">NIEDRIG</button>
     <button class="chip sel" data-q="mid">MITTEL</button>
-    <button class="chip" data-q="high">HOCH</button>
+    <button class="chip" data-q="ultra">HOCH</button>
   </div>
 
   <button class="big" id="bPlay" style="margin-top:14px">▶ PLAY</button>
@@ -401,5 +401,27 @@
     });
   }
 </script>
+<!-- Die Rückfrage vor der obersten Stufe. Sie steht am Ende des
+     Dokuments und nicht bei den Knöpfen: so liegt sie wirklich über
+     allem und hängt nicht daran, ob der Bildschirm, auf dem die Knöpfe
+     sitzen, gerade sichtbar ist. -->
+  <div id="qWarn" class="hidden" style="position:fixed;inset:0;z-index:90;
+       background:rgba(4,4,6,.86);display:flex;align-items:center;
+       justify-content:center;padding:22px">
+    <div style="max-width:330px;border:1px solid rgba(220,208,160,.22);
+         background:#0b0b0d;padding:20px 18px;text-align:center">
+      <p style="font-size:12px;letter-spacing:.22em;opacity:.85;margin:0 0 12px">
+        NUR FÜR STARKE GERÄTE</p>
+      <p style="font-size:11px;line-height:1.65;opacity:.6;margin:0 0 16px">
+        Diese Stufe rechnet in voller Auflösung mit anderthalbfacher
+        Überabtastung, vierzehn Leuchten, vier Schattenwerfern und
+        Umgebungsverdeckung. Auf den meisten Telefonen ruckelt das Bild
+        oder die App wird beendet. Nur wählen, wenn du ein aktuelles
+        Spitzengerät hast.</p>
+      <button class="chip" id="qJa" style="margin:0 4px">JA, TROTZDEM</button>
+      <button class="chip" id="qNein" style="margin:0 4px">ABBRECHEN</button>
+    </div>
+  </div>
+
 </body>
 </html>
