@@ -137,7 +137,11 @@ renderer.shadowMap.enabled = quality.shadows;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-const FOGCOL = 0x0a0803;      // Tiefe läuft ins Schwarz, nicht in gelben Dunst
+/* Die Tiefe läuft ins kalte Schwarz, nicht ins warme. Mit einem warmen
+   Nebelton bleibt auch die Ferne gelb, und dann steht das Licht der
+   Lampe gegen nichts mehr — der ganze Gegensatz, aus dem Nacht gemacht
+   ist, fällt weg. */
+const FOGCOL = 0x04050a;
 scene.fog = new THREE.FogExp2(FOGCOL, CFG.fog);
 scene.background = new THREE.Color(FOGCOL);
 
@@ -1027,10 +1031,17 @@ scene.add(nvLight);
    dem Bild läuft, und der Saum geht über den ganzen Kegel — man sieht
    keine Kante, sondern nur, dass es nach außen hin weniger wird.
    Reichweite 0 heißt unbegrenzt; den Abfall besorgt das Quadratgesetz. */
-/* Die Lampe ist jetzt die Lichtquelle, nicht ein Zusatz. Enger als
-   vorher, damit es einen Kegel gibt statt einer Aufhellung, und mit
-   einem weichen Saum, damit man keine Kante sieht. */
-const LAMPE = new THREE.SpotLight(0xf3ead6, 42, 0, 0.72, 0.85, 2);
+/* Eine Taschenlampe ist nicht ein Fleck. Sie hat einen Kern — den
+   scharf gebündelten Teil aus dem Reflektor — und darum herum einen weit
+   größeren, viel schwächeren Hof aus dem Streulicht, das am Reflektor
+   vorbeigeht. Genau dieses Verhältnis erkennt das Auge als Lampe; eine
+   einzelne weiche Keule erkennt es als Aufhellung.
+   Der Kern ist warm, wie eine Glühwendel: 2900 Kelvin, nicht weiß. */
+const LAMPE = new THREE.SpotLight(0xffe2ae, 46, 0, 0.34, 0.42, 2);
+/* Der Hof: weit, schwach, und eine Spur kälter — am Reflektorrand
+   gestreutes Licht verliert seine wärmsten Anteile. */
+const HOF = new THREE.SpotLight(0xf4ecdc, 9, 0, 0.95, 1.0, 2);
+scene.add(HOF); scene.add(HOF.target);
 LAMPE.castShadow = true;   // auch auf der kleinsten Stufe: sie ist das Licht
 if(quality.shadows){
   LAMPE.shadow.mapSize.set(1024, 1024);
@@ -1057,7 +1068,7 @@ const kegelGeo = new THREE.ConeGeometry(KEGEL_L*0.46, KEGEL_L, 28, 1, true);
 kegelGeo.translate(0, -KEGEL_L/2, 0);        // Spitze in den Ursprung
 kegelGeo.rotateX(-Math.PI/2);                 // Achse auf -z, wie der Blick
 const kegelMat = new THREE.ShaderMaterial({
-  uniforms: { uStaerke:{value:0}, uFarbe:{value:new THREE.Color(0xf0e6cc)} },
+  uniforms: { uStaerke:{value:0}, uFarbe:{value:new THREE.Color(0xffdfae)} },
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   side: THREE.DoubleSide, fog: false,
   vertexShader: [
@@ -1098,13 +1109,23 @@ const LAMPENZUSTAND = { flacker: 1, naechster: 7 + Math.random()*14, dauer: 0 };
 const _lRicht = new THREE.Vector3(), _lRechts = new THREE.Vector3(), _lPos = new THREE.Vector3();
 function lampeSchritt(dt, leer){
   LAMPENZUSTAND.naechster -= dt;
+  LAMPENZUSTAND.t = (LAMPENZUSTAND.t || 0) + dt;
   if(LAMPENZUSTAND.dauer > 0){
+    /* Der Aussetzer: der Kontakt ist nicht sauber, sie stottert. */
     LAMPENZUSTAND.dauer -= dt;
-    LAMPENZUSTAND.flacker = 0.16 + Math.random()*0.8;
+    LAMPENZUSTAND.flacker = Math.random() < 0.45 ? 0.05 + Math.random()*0.2
+                                                 : 0.5 + Math.random()*0.6;
     if(LAMPENZUSTAND.dauer <= 0) LAMPENZUSTAND.flacker = 1;
   } else if(LAMPENZUSTAND.naechster <= 0){
-    LAMPENZUSTAND.naechster = 10 + Math.random()*24;
-    LAMPENZUSTAND.dauer = 0.15 + Math.random()*0.5;
+    LAMPENZUSTAND.naechster = 9 + Math.random()*22;
+    LAMPENZUSTAND.dauer = 0.12 + Math.random()*0.55;
+  } else {
+    /* Und auch dazwischen steht sie nie ganz still: eine Batterie, die
+       nicht mehr frisch ist, atmet. Kaum zu sehen, aber man merkt, dass
+       das Licht nicht verlässlich ist. */
+    const t = LAMPENZUSTAND.t;
+    LAMPENZUSTAND.flacker = 1 + Math.sin(t*2.3)*0.035 + Math.sin(t*0.71)*0.045
+                              + Math.sin(t*11.3)*0.012;
   }
   camera.getWorldDirection(_lRicht);
   _lRechts.set(Math.cos(S.yaw), 0, -Math.sin(S.yaw));
@@ -1113,10 +1134,13 @@ function lampeSchritt(dt, leer){
     .addScaledVector(_lRicht, 0.10);
   _lPos.y -= 0.12;
   LAMPE.position.copy(_lPos);
+  HOF.position.copy(_lPos);
   /* Sie zeigt ein Stück unter die Blickrichtung. So hält man eine Kamera
      mit Lampe — und so trifft der Kegel Boden und Wand statt Decke. */
   LAMPE.target.position.copy(_lPos).addScaledVector(_lRicht, 10);
   LAMPE.target.position.y -= 1.5;
+  HOF.target.position.copy(LAMPE.target.position);
+  HOF.target.updateMatrixWorld();
   LAMPE.target.updateMatrixWorld();
   NAHLICHT.position.copy(camera.position);
   /* Leerer Akku heißt: kein Licht mehr. Dann bleibt nur die Nachtsicht,
@@ -1126,7 +1150,8 @@ function lampeSchritt(dt, leer){
      nichts — das kann auch keine Blende mehr auffangen. */
   const nah = clamp(SICHTWEITE/3.0, 0.22, 1);
   const k = (leer ? 0 : LAMPENZUSTAND.flacker) * nah;
-  LAMPE.intensity = 42 * k;
+  LAMPE.intensity = 46 * k;
+  HOF.intensity = 9 * k;
   NAHLICHT.intensity = 1.1 * k;
   /* Der Kegel sitzt auf der Lampe und zeigt, wohin sie zeigt. */
   kegel.position.copy(_lPos);
@@ -1788,6 +1813,17 @@ const postMat = new THREE.ShaderMaterial({
     '    float blow = smoothstep(0.72, 0.95, ly);',     // Lampen bleiben weiß
     '    col = mix(col, warm, uYellow * 0.52 * lit * (1.0 - blow));',
     '    col *= 1.0 + 0.08*uYellow*lit*(1.0 - blow);',
+    // Schattenkühlung. Das Entscheidende an nächtlichem Licht ist nicht,
+    // dass es dunkel ist, sondern dass zwei Farben gegeneinander stehen:
+    // das warme Licht, das man mitbringt, und die kalte Umgebung, in die
+    // es fällt. Ohne diesen Gegensatz liest das Auge "abgedunkelt", mit
+    // ihm liest es "Nacht". Nur der Schattenbereich wird gekippt, das
+    // Licht selbst bleibt warm.
+    '    float kalt = 1.0 - smoothstep(0.015, 0.26, ly);',
+    '    col = mix(col, col * vec3(0.58, 0.86, 1.62), kalt * 0.78);',
+    // Ein Hauch Blau obendrauf, aber nur dort, wo überhaupt etwas steht:
+    // in echtem Schwarz bleibt es schwarz, sonst grauer Schleier.
+    '    col += vec3(0.004, 0.010, 0.023) * kalt * smoothstep(0.004, 0.07, ly);',
     '  }',
     // Nachtsicht: alles ins Grüne, dunkle Bereiche hochgezogen
     '  if(uNv > 0.001){',
