@@ -34,6 +34,9 @@ def main():
     for name in ['wall.jpg', 'wall2.jpg', 'floor.jpg', 'photo.jpg', 'monster.glb']:
         assets['assets/' + name] = daten_uri(QUELLE / 'assets' / name)
 
+    # Die Oberflächen (gemeinfrei, ambientCG) liegen in assets/tex/
+    for name in ['wand_color', 'wand_normal', 'wand_rough', 'boden_color', 'boden_normal', 'boden_rough', 'decke_color', 'decke_normal', 'decke_rough']:
+        assets['assets/tex/' + name + '.jpg'] = daten_uri(QUELLE / 'assets' / 'tex' / (name + '.jpg'))
     # Musik liegt nicht mehr als Datei vor: das Titelstück wird im Gerät
     # gerechnet. Nichts einzubetten.
 

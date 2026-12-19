@@ -61,7 +61,7 @@ const CFG = {
 
   exposure:   0.72,
   lightPower: 22,
-  fog:        0.030,
+  fog:        0.038,
   vhs:        0.42,
   yellow:     PARAMS.has('yellow') ? +PARAMS.get('yellow') : 1.0,   // Gelbstich, 0 = aus, 1 = voll
   lens:       0.34
@@ -234,20 +234,51 @@ function labelTex(){
 const CS = CFG.cell, G = CFG.grid, WH = CFG.wallH, SPAN = G*CS;
 
 const ceilMap  = fromCanvas(ceilTex(), G, G);
-const wallMap  = fromFile(A('assets/wall.jpg'), 1.6, 1.15);
+/* ---------- Oberflächen ----------
+   Bis hierher waren alle Oberflächen gezeichnet: eine Leinwand, ein paar
+   Kleckse, fertig. Das sieht man. Jetzt liegen echte Aufnahmen darunter —
+   Rasterdecke, Teppich und Tapete, jeweils mit Normalen und Rauheit, also
+   mit der Auskunft, wie die Oberfläche auf Licht reagiert. Erst dadurch
+   arbeitet streifendes Licht die Struktur heraus, statt sie abzubilden.
+   Das Material ist gemeinfrei (ambientCG, CC0).
+   Ein Satz sind drei Karten, die sich dasselbe Raster teilen. */
+function satz(name, rx, ry){
+  const f = n => fromFile(A('assets/tex/' + name + '_' + n + '.jpg'), rx, ry);
+  const farbe = f('color'), normal = f('normal'), rauheit = f('rough');
+  normal.encoding = THREE.LinearEncoding;      // Normalen sind keine Farben
+  rauheit.encoding = THREE.LinearEncoding;
+  return { farbe, normal, rauheit };
+}
+/* Eine Deckenplatte misst hier 2,10 m — eine Kachel der Aufnahme ist
+   genau eine Platte. Damit sitzt das Raster der Textur auf dem Raster der
+   Geometrie, ohne dass irgendwo etwas nachgerechnet werden muss. */
+const DECKE = satz('decke', SPAN/(CS/2), SPAN/(CS/2));
+const WAND  = satz('wand', 2.8, 2.15);       // eine Bahn Tapete, gut anderthalb Meter
+const BODEN = satz('boden', G*3, G*3);       // Teppich, Kachel knapp anderthalb Meter
+const wallMap  = WAND.farbe;
 const wall2Map = fromFile(A('assets/wall2.jpg'), 1.2, 1.0);
-const floorMap = fromFile(A('assets/floor.jpg'), G*4, G*4);
+const floorMap = BODEN.farbe;
 const stainMap = new THREE.CanvasTexture(stainAlpha());
 
 const MAT = {
-  wall:  new THREE.MeshStandardMaterial({ map:wallMap, roughness:0.86, metalness:0,
-                                          bumpMap:wallMap, bumpScale:0.006 }),
-  wall2: new THREE.MeshStandardMaterial({ map:wall2Map, roughness:0.93, metalness:0 }),
+  /* Tapete. Rauheit und Prägung kommen aus der Aufnahme: sie glänzt
+     nicht, aber streifendes Licht arbeitet das Muster heraus. */
+  wall:  new THREE.MeshStandardMaterial({ map:WAND.farbe, metalness:0,
+                                          normalMap:WAND.normal,
+                                          normalScale:new THREE.Vector2(0.8, 0.8),
+                                          roughnessMap:WAND.rauheit, roughness:1.0 }),
+  wall2: new THREE.MeshStandardMaterial({ map:wall2Map, roughness:0.95, metalness:0,
+                                          normalMap:WAND.normal,
+                                          normalScale:new THREE.Vector2(0.5, 0.5) }),
   /* Teppich. Der spiegelt nichts — hier stand eine Weile ein gewischter
      Hartboden, und jede Leuchte zog einen Streifen hinein, der in einen
      Backrooms-Flur nicht gehört. */
-  floor: new THREE.MeshStandardMaterial({ map:floorMap, roughness:0.97, metalness:0,
-                                          color:0xc3b988, bumpMap:floorMap, bumpScale:0.035 }),
+  /* Teppich. Die Fasern stehen in der Normalenkarte; dadurch wandert der
+     Lichtfleck über den Flor, statt auf einer glatten Platte zu liegen. */
+  floor: new THREE.MeshStandardMaterial({ map:BODEN.farbe, metalness:0,
+                                          normalMap:BODEN.normal,
+                                          normalScale:new THREE.Vector2(0.7, 0.7),
+                                          roughnessMap:BODEN.rauheit, roughness:1.0 }),
   /* Eine Rasterdecke leuchtet nicht. Hier stand ein Eigenleuchten drin —
      in einer hellen Etage war das ein Hauch, in einer dunklen war es das
      Hellste im Bild, und die Decke stand da wie beleuchtet, während die
@@ -255,8 +286,10 @@ const MAT = {
   /* Rasterdecke, nicht Schnee: die Platten sind grau, nicht weiß. Mit
      weißem Rückwurf war die Decke dicht über dem Kopf die hellste Fläche
      im Bild, obwohl von dort nichts kam. */
-  ceil:  new THREE.MeshStandardMaterial({ map:ceilMap, color:0x8e8c84,
-                                          roughness:0.88, metalness:0 }),
+  ceil:  new THREE.MeshStandardMaterial({ map:DECKE.farbe, color:0x8a887f, metalness:0,
+                                          normalMap:DECKE.normal,
+                                          normalScale:new THREE.Vector2(0.9, 0.9),
+                                          roughnessMap:DECKE.rauheit, roughness:1.0 }),
   base:  new THREE.MeshStandardMaterial({ color:0xd8cd8e, roughness:0.55, metalness:0.05 }),
   /* Die Wanne innen: lackiertes Blech, matt, hell. */
   hous:  new THREE.MeshStandardMaterial({ color:0xcfcab4, roughness:0.62, metalness:0.1 }),
@@ -742,12 +775,17 @@ const PLATTE = CS/2;                       // Kantenlänge einer Deckenplatte
    Rahmen, innen die milchige Scheibe, und zwischen beiden ein Stück
    Tiefe, das man an der Kante sieht. Drei Teile, die zusammen aussehen
    wie das, was in jedem Büro und jedem Supermarkt hängt. */
-const tubeGeo  = new THREE.PlaneGeometry(PLATTE*0.70, PLATTE*0.30);   // die Scheibe
-const panelGeo = new THREE.PlaneGeometry(PLATTE*0.62, PLATTE*0.62);
-const tubeHous = new THREE.BoxGeometry(PLATTE*0.78, 0.14, PLATTE*0.38);  // die Wanne
-const panHous  = new THREE.BoxGeometry(PLATTE*0.70, 0.14, PLATTE*0.70);
-const tubeRand = new THREE.BoxGeometry(PLATTE*0.84, 0.035, PLATTE*0.44); // der Rahmen
-const panRand  = new THREE.BoxGeometry(PLATTE*0.76, 0.035, PLATTE*0.76);
+/* Eine Leuchte ist eine ganze Deckenplatte, von Schiene zu Schiene. So
+   hängen sie in echten Rasterdecken: man nimmt eine Platte heraus und
+   setzt die Leuchte an ihre Stelle. Deshalb quadratisch und deshalb
+   genau so groß wie das Feld, in dem sie sitzt — alles andere sieht aus
+   wie ein Stab, den jemand an die Decke geklebt hat. */
+const tubeGeo  = new THREE.PlaneGeometry(PLATTE*0.92, PLATTE*0.92);   // die Scheibe
+const panelGeo = tubeGeo;
+const tubeHous = new THREE.BoxGeometry(PLATTE*0.92, 0.15, PLATTE*0.92);  // die Wanne
+const panHous  = tubeHous;
+const tubeRand = new THREE.BoxGeometry(PLATTE*0.985, 0.04, PLATTE*0.985); // der Rahmen
+const panRand  = tubeRand;
 const fixtures = [];
 const housT = [], housP = [];
 const randT = [], randP = [];
@@ -861,8 +899,14 @@ for(let i=0;i<quality.lights;i++){
    eine Decke vor allem von unten beleuchtet, nicht von den Leuchten, die
    in ihr stecken. Ohne das bleibt sie grau, während die Wände warm
    dastehen — und das sieht man sofort. */
-scene.add(new THREE.HemisphereLight(0x59606b, 0x3c3528, 0.14));
-scene.add(new THREE.AmbientLight(0x2b2d33, 0.045));
+/* So wenig, dass ein unbeleuchteter Teil der Etage wirklich dunkel ist.
+   Vorher bekam auch dort jede Wand noch Streulicht ab und stand als
+   helle Fläche vor dem Schwarz — es sah aus, als wäre sie beleuchtet,
+   obwohl weit und breit keine Leuchte brannte. Der untere Ton ist der
+   Rückwurf vom Boden: in einem Raum mit Licht ist die Decke vor allem
+   von unten beleuchtet, nicht von den Leuchten, die in ihr stecken. */
+scene.add(new THREE.HemisphereLight(0x4a525c, 0x322c22, 0.055));
+scene.add(new THREE.AmbientLight(0x23262c, 0.022));
 
 // Nachtsicht-Aufheller am Camcorder
 const nvLight = new THREE.PointLight(0xcfe4ff, 0, 0, 2);
