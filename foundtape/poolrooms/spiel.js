@@ -45,7 +45,7 @@ renderer.outputColorSpace = T.SRGBColorSpace;
 /* Neutral statt ACES: ACES zieht helle Flächen ins Orange, und in einem
    Haus aus weißen Kacheln sieht man diesen Gelbstich sofort. */
 renderer.toneMapping = T.NeutralToneMapping;
-renderer.toneMappingExposure = 0.62;
+renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = Q.schatten;
 renderer.shadowMap.type = T.PCFSoftShadowMap;
 
@@ -63,6 +63,23 @@ scene.fog = new T.FogExp2(LUFT_NEBEL.getHex(), 0.019);
    Ringen, Sektoren und Rampen — aus derselben Beschreibung kommen Anzeige
    und Kollision, es gibt keine zweite Wahrheit über die Form des Hauses. */
 
+/* ======================= 2  Der Grundriss =======================
+   Früher stand das Haus Zeile für Zeile im Quelltext: neun Räume, jede
+   Säule von Hand gesetzt. Jetzt wird es gewürfelt. Aus einem Startwert
+   fällt ein ganzer Grundriss — Räume, Becken, Rampen, Säulen, Leitern,
+   Schieber, Luke und Licht. Anzeige und Kollision lesen weiterhin
+   dieselbe Beschreibung; es gibt keine zweite Wahrheit darüber, wo eine
+   Wand steht, und damit hat alles, was man sieht, auch eine Hitbox.
+
+   Zwei Regeln halten die Anlage begehbar, statt sie nur zu würfeln.
+   Erstens liegt jedes Deck auf derselben Höhe: Tiefe entsteht in den
+   Becken, nicht zwischen den Räumen, und damit kann keine Stufe
+   entstehen, die zu hoch zum Steigen ist. Zweitens hängt der Fortschritt
+   an Brüstungen statt an Türen — der zweite und der dritte Schieber
+   liegen hinter Mauern, über die man erst schwimmt, wenn der vorige
+   Schieber das Wasser gehoben hat. Welche Höhe das braucht, rechnet der
+   Erzeuger aus den Pegeln aus, die das Spiel tatsächlich anfährt. */
+
 const G2 = Math.PI/180;
 const norm = a => { a %= Math.PI*2; return a < 0 ? a + Math.PI*2 : a; };
 function winkelIn(a, a0, a1){
@@ -70,64 +87,332 @@ function winkelIn(a, a0, a1){
   return d <= l;
 }
 
-const RAEUME = [
-  { id:'A', art:'kreis', cx:12, cz:11, r:10.4, boden:1.8,  decke:7.6 },
-  { id:'K', art:'rect', x0:22.0, z0:9.4,  x1:28.2, z1:12.6, boden:1.8,  decke:5.4 },
-  { id:'B', art:'rect', x0:28.2, z0:3.6,  x1:43.0, z1:18.4, boden:0.6,  decke:6.2 },
-  { id:'R', art:'rect', x0:10.2, z0:21.2, x1:13.8, z1:24.0, boden:0.10, decke:5.6 },
-  { id:'C', art:'rect', x0:4.0,  z0:24.0, x1:22.0, z1:36.0, boden:1.0,  decke:7.2 },
-  { id:'T', art:'rect', x0:2.2,  z0:28.2, x1:4.0,  z1:29.8, boden:-3.2, decke:-1.6 },
-  { id:'P', art:'rect', x0:0.4,  z0:26.6, x1:2.2,  z1:32.2, boden:-3.2, decke:2.2, luft:0.85 },
-  { id:'D', art:'kreis', cx:34, cz:25, r:11.0, boden:-1.0, decke:10.5 },
-  { id:'G', art:'rect', x0:22.0, z0:25.0, x1:24.6, z1:28.6, boden:-1.0, decke:6.6,
-    rampe:{ achse:'x', ya:1.0, yb:-1.0 } },
-];
+/* Ein Würfel, der sich merken lässt. Mit ?seed=… kommt derselbe
+   Grundriss wieder — praktisch, wenn jemand eine Anlage noch einmal
+   sehen will. */
+const PARAM = new URLSearchParams(location.search);
+const SAAT = (PARAM.has('seed') ? (parseInt(PARAM.get('seed'), 10) || 1)
+                                : (Math.random()*1e9 | 0)) >>> 0;
+function wuerfelAb(start){
+  let z = (start ^ 0x9e3779b9) >>> 0;
+  return function(){
+    z = (z + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(z ^ (z >>> 15), 1 | z);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const DECK = 1.8;                  // Höhe jedes Hallenbodens
+const AUSSEN = 999;
+
+function grundrissBauen(saat){
+  const w = wuerfelAb(saat);
+  const zahl = (a,b) => a + w()*(b-a);
+  const ganz = (a,b) => Math.floor(a + w()*(b-a+1));
+  const aus  = l => l[Math.floor(w()*l.length)];
+
+  /* ---- Raster ---- */
+  const SP = ganz(4,5), RE = ganz(3,4);
+  const breiten = [], tiefen = [];
+  for(let i=0;i<SP;i++) breiten.push(zahl(12, 18));
+  for(let j=0;j<RE;j++) tiefen.push(zahl(11, 16));
+  const xs = [2], zs = [2];
+  for(const b of breiten) xs.push(xs[xs.length-1] + b);
+  for(const t of tiefen)  zs.push(zs[zs.length-1] + t);
+
+  /* ---- Zellen zu Räumen zusammenlegen ---- */
+  const belegt = new Array(SP*RE).fill(-1);
+  const rohRaeume = [];
+  for(let j=0;j<RE;j++) for(let i=0;i<SP;i++){
+    if(belegt[j*SP+i] >= 0) continue;
+    let bi = 1, bj = 1;
+    /* Hin und wieder zwei Zellen zu einer großen Halle verschmelzen. */
+    if(w() < 0.34 && i+1 < SP && belegt[j*SP+i+1] < 0) bi = 2;
+    else if(w() < 0.30 && j+1 < RE && belegt[(j+1)*SP+i] < 0) bj = 2;
+    const nr = rohRaeume.length;
+    for(let dj=0; dj<bj; dj++) for(let di=0; di<bi; di++) belegt[(j+dj)*SP+i+di] = nr;
+    rohRaeume.push({ i, j, bi, bj,
+      x0: xs[i], x1: xs[i+bi], z0: zs[j], z1: zs[j+bj] });
+  }
+
+  /* ---- Räume ---- */
+  const RAEUME = rohRaeume.map((r, n) => {
+    const flaeche = (r.x1-r.x0) * (r.z1-r.z0);
+    return {
+      id: 'R' + n, nr: n, art: 'rect',
+      x0: r.x0, z0: r.z0, x1: r.x1, z1: r.z1,
+      boden: DECK,
+      decke: Math.min(10.5, 5.2 + flaeche*0.016 + zahl(0, 1.2)),
+      zelle: r, flaeche,
+    };
+  });
+
+  /* ---- Nachbarschaft: welche Räume teilen sich eine Wand? ---- */
+  const kanten = [];
+  for(let a=0; a<RAEUME.length; a++) for(let b=a+1; b<RAEUME.length; b++){
+    const A = RAEUME[a], B = RAEUME[b];
+    const senk = Math.abs(A.x1 - B.x0) < 0.01 || Math.abs(B.x1 - A.x0) < 0.01;
+    const waag = Math.abs(A.z1 - B.z0) < 0.01 || Math.abs(B.z1 - A.z0) < 0.01;
+    if(senk){
+      const s0 = Math.max(A.z0, B.z0), s1 = Math.min(A.z1, B.z1);
+      if(s1 - s0 > 4.2) kanten.push({ a, b, achse:'x',
+        wert: Math.abs(A.x1-B.x0) < 0.01 ? A.x1 : B.x1, s0, s1 });
+    } else if(waag){
+      const s0 = Math.max(A.x0, B.x0), s1 = Math.min(A.x1, B.x1);
+      if(s1 - s0 > 4.2) kanten.push({ a, b, achse:'z',
+        wert: Math.abs(A.z1-B.z0) < 0.01 ? A.z1 : B.z1, s0, s1 });
+    }
+  }
+
+  /* ---- Spannbaum, damit alles zusammenhängt, plus ein paar Schleifen ---- */
+  for(let i=kanten.length-1; i>0; i--){ const k = Math.floor(w()*(i+1));
+    const t = kanten[i]; kanten[i] = kanten[k]; kanten[k] = t; }
+  const vater = RAEUME.map((_,i) => i);
+  const such = i => vater[i] === i ? i : (vater[i] = such(vater[i]));
+  const genommen = [], uebrig = [];
+  for(const k of kanten){
+    const ra = such(k.a), rb = such(k.b);
+    if(ra !== rb){ vater[ra] = rb; genommen.push(k); } else uebrig.push(k);
+  }
+  for(const k of uebrig) if(w() < 0.38) genommen.push(k);
+
+  /* Hängt wirklich alles zusammen? Ein Raum, den das Raster abgeschnitten
+     hat, macht die Anlage unlösbar — dann lieber ein neuer Wurf. */
+  const wurzel = such(0);
+  if(RAEUME.some((_,i) => such(i) !== wurzel)) return null;
+
+  /* ---- Entfernung im Graphen, vom Startraum aus gezählt ---- */
+  const nachbarn = RAEUME.map(() => []);
+  for(const k of genommen){ nachbarn[k.a].push(k.b); nachbarn[k.b].push(k.a); }
+  function weiteVon(start){
+    const d = RAEUME.map(() => -1); d[start] = 0;
+    const q = [start];
+    for(let p=0; p<q.length; p++) for(const n of nachbarn[q[p]])
+      if(d[n] < 0){ d[n] = d[q[p]] + 1; q.push(n); }
+    return d;
+  }
+
+  /* ---- Start: ein kleiner Raum am Rand ---- */
+  const randig = RAEUME.filter(r => r.zelle.i === 0 || r.zelle.j === 0
+                                 || r.zelle.i + r.zelle.bi === SP
+                                 || r.zelle.j + r.zelle.bj === RE);
+  const startRaum = aus(randig.length ? randig : RAEUME);
+  const dStart = weiteVon(startRaum.nr);
+
+  /* ---- Becken ---- */
+  /* Große Räume bekommen ein Becken mit einer Rampe hinein. Der Startraum
+     bleibt trocken: man soll erst sehen, wo man ist. */
+  const FLICKEN = [];
+  for(const r of RAEUME){
+    r.becken = null;
+    if(r.nr === startRaum.nr) continue;
+    if(r.flaeche < 118 || w() < 0.52) continue;   // nicht jede Halle ist ein Becken
+    const rand = zahl(2.2, 3.4);
+    const bx0 = r.x0 + rand, bx1 = r.x1 - rand;
+    const bz0 = r.z0 + rand, bz1 = r.z1 - rand;
+    if(bx1 - bx0 < 4 || bz1 - bz0 < 4) continue;
+    const tief = -zahl(0.8, 2.6);
+    /* Die Rampe liegt an der längeren Seite und ist so breit wie diese —
+       daneben geht es trotzdem hinein, falls etwas im Weg steht. */
+    const laengs = (bx1-bx0) >= (bz1-bz0);
+    const rampe = zahl(1.6, 2.4);
+    if(laengs){
+      FLICKEN.push({ art:'rect', x0:bx0+rampe, z0:bz0, x1:bx1, z1:bz1, y:tief });
+      FLICKEN.push({ art:'rampe', x0:bx0, z0:bz0, x1:bx0+rampe, z1:bz1,
+                     achse:'x', ya:DECK, yb:tief });
+    } else {
+      FLICKEN.push({ art:'rect', x0:bx0, z0:bz0+rampe, x1:bx1, z1:bz1, y:tief });
+      FLICKEN.push({ art:'rampe', x0:bx0, z0:bz0, x1:bx1, z1:bz0+rampe,
+                     achse:'z', ya:DECK, yb:tief });
+    }
+    r.becken = { x0:bx0, z0:bz0, x1:bx1, z1:bz1, y:tief, laengs, rampe };
+  }
+
+  /* ---- Fortschritt: drei Schieber, zwei davon hinter Brüstungen ----
+     Der erste steht offen da. Der zweite liegt hinter einer Mauer, über
+     die man erst schwimmt, wenn der erste das Wasser gehoben hat; der
+     dritte hinter einer höheren. Die Höhen kommen aus den Pegeln, die
+     das Spiel tatsächlich anfährt, nicht aus dem Gefühl. */
+  const PEGEL = [1.6, 2.7, 3.8, 4.9];
+  const BRUESTUNG = [0, PEGEL[1] - 0.55 - 0.18, PEGEL[2] - 0.55 - 0.20];
+
+  const weitWeg = RAEUME.map(r => r.nr)
+    .filter(n => n !== startRaum.nr)
+    .sort((a,b) => dStart[b] - dStart[a]);
+  if(weitWeg.length < 4) return null;
+
+  const lukeRaum = RAEUME[weitWeg[0]];
+  /* Die drei Schieberräume möglichst verteilt: einer nah, einer mittig,
+     einer weit. */
+  const kandidaten = weitWeg.filter(n => n !== lukeRaum.nr);
+  const schieberRaeume = [
+    RAEUME[kandidaten[kandidaten.length-1]],
+    RAEUME[kandidaten[Math.floor(kandidaten.length/2)]],
+    RAEUME[kandidaten[0]],
+  ];
+  if(new Set(schieberRaeume.map(r=>r.nr)).size < 3) return null;
+
+  /* ---- Öffnungen ---- */
+  /* Jede genommene Kante wird ein Durchgang. Die Wege zu Schieber II und
+     III bekommen eine Brüstung — welche Kante das ist, sagt der Baum. */
+  const vorfahr = RAEUME.map(() => -1);
+  {
+    const q = [startRaum.nr], ges = new Set([startRaum.nr]);
+    for(let p=0;p<q.length;p++) for(const n of nachbarn[q[p]])
+      if(!ges.has(n)){ ges.add(n); vorfahr[n] = q[p]; q.push(n); }
+  }
+  const brueckeAuf = new Map();      // Kante (a|b) -> Brüstungshöhe
+  for(let stufe=1; stufe<=2; stufe++){
+    /* Nicht nur die Kante aus dem Baum: der Raum hat womöglich noch eine
+       zweite Tür aus einer der zusätzlichen Schleifen, und durch die
+       liefe man an der Mauer vorbei. Also bekommt jede Kante, die in
+       diesen Raum führt, dieselbe Brüstung. */
+    const ziel = schieberRaeume[stufe].nr;
+    let gefunden = 0;
+    for(const k of genommen){
+      if(k.a !== ziel && k.b !== ziel) continue;
+      const sl = k.a < k.b ? k.a+'|'+k.b : k.b+'|'+k.a;
+      brueckeAuf.set(sl, Math.max(brueckeAuf.get(sl) || 0, BRUESTUNG[stufe]));
+      gefunden++;
+    }
+    if(!gefunden) return null;
+  }
+
+  const OEFFNUNGEN = [];
+  for(const k of genommen){
+    const A = RAEUME[k.a], B = RAEUME[k.b];
+    const mitte = (k.s0 + k.s1) / 2;
+    const halb = Math.min(2.0, (k.s1 - k.s0) / 2 - 0.6);
+    const s0 = mitte - halb, s1 = mitte + halb;
+    const sturz = Math.min(A.decke, B.decke) - zahl(0.6, 1.4);
+    const schluessel = k.a < k.b ? k.a+'|'+k.b : k.b+'|'+k.a;
+    const br = brueckeAuf.get(schluessel);
+    for(const [r, gegen] of [[A,B],[B,A]]){
+      const kante = k.achse === 'x'
+        ? (Math.abs(r.x1 - k.wert) < 0.01 ? 'o' : 'w')
+        : (Math.abs(r.z1 - k.wert) < 0.01 ? 's' : 'n');
+      const o = { raum:r.id, kante, s0, s1, sturz };
+      if(br !== undefined) o.bruestung = br;
+      OEFFNUNGEN.push(o);
+    }
+  }
+
+  /* ---- Säulen, Leitern, Lampen ---- */
+  const SAEULEN = [], LEITERN = [], LICHTER = [];
+  for(const r of RAEUME){
+    if(r.flaeche > 150 && !r.becken && w() < 0.75){
+      const nx = Math.max(2, Math.round((r.x1-r.x0)/6.5));
+      const nz = Math.max(2, Math.round((r.z1-r.z0)/6.5));
+      for(let i=1;i<nx;i++) for(let j=1;j<nz;j++)
+        SAEULEN.push({ x: r.x0 + (r.x1-r.x0)*i/nx, z: r.z0 + (r.z1-r.z0)*j/nz,
+                       y0: DECK, y1: r.decke - 0.6, br: zahl(0.52, 0.72) });
+    }
+    if(r.becken){
+      /* Eine Leiter an der Beckenkante gegenüber der Rampe. */
+      const b = r.becken;
+      if(b.laengs) LEITERN.push({ x: b.x1 - 0.1, z: (b.z0+b.z1)/2, winkel: 0,
+                                  oben: DECK, unten: b.y });
+      else         LEITERN.push({ x: (b.x0+b.x1)/2, z: b.z1 - 0.1, winkel: -Math.PI/2,
+                                  oben: DECK, unten: b.y });
+    }
+    const art = w() < 0.62 ? 'aus' : (w() < 0.82 ? 'zuckt' : 'an');
+    LICHTER.push({ x:(r.x0+r.x1)/2, y:r.decke - 0.7, z:(r.z0+r.z1)/2,
+                   staerke: 1.6 + r.flaeche*0.016, weite: 11 + r.flaeche*0.055, art });
+  }
+
+  /* ---- Wo hängt etwas an der Wand? ----
+     Ein Platz an einer Raumwand, der keine Öffnung verdeckt und nicht in
+     einer Säule steckt. Die Drehung ist so, dass das Rad in den Raum
+     zeigt: die Vorderseite einer Gruppe schaut entlang ihrer eigenen
+     z-Achse, und die zeigt nach (sin g, cos g). */
+  function wandPlatz(r, y, abstand){
+    const kanten = [
+      { k:'w', achse:'x', wert:r.x0, a:r.z0, b:r.z1, gier: Math.PI/2,  dx: abstand, dz: 0 },
+      { k:'o', achse:'x', wert:r.x1, a:r.z0, b:r.z1, gier:-Math.PI/2,  dx:-abstand, dz: 0 },
+      { k:'n', achse:'z', wert:r.z0, a:r.x0, b:r.x1, gier: 0,          dx: 0, dz: abstand },
+      { k:'s', achse:'z', wert:r.z1, a:r.x0, b:r.x1, gier: Math.PI,    dx: 0, dz:-abstand },
+    ];
+    for(let i=kanten.length-1; i>0; i--){ const j = Math.floor(w()*(i+1));
+      const t = kanten[i]; kanten[i] = kanten[j]; kanten[j] = t; }
+    const meine = OEFFNUNGEN.filter(o => o.raum === r.id);
+    for(const e of kanten){
+      for(const anteil of [0.26, 0.74, 0.5, 0.14, 0.86]){
+        const t = e.a + (e.b - e.a)*anteil;
+        if(meine.some(o => o.kante === e.k && t > o.s0 - 1.3 && t < o.s1 + 1.3)) continue;
+        if(t - e.a < 1.4 || e.b - t < 1.4) continue;
+        const x = e.achse === 'x' ? e.wert + e.dx : t;
+        const z = e.achse === 'x' ? t : e.wert + e.dz;
+        if(SAEULEN.some(sa => Math.hypot(sa.x-x, sa.z-z) < 1.6)) continue;
+        return { x, y, z, gier: e.gier, kante: e.k };
+      }
+    }
+    return null;
+  }
+
+  /* ---- Die drei Schieber ----
+     Sie hängen auf Deckhöhe plus gut einem Meter: vom Boden aus zu
+     fassen, und wenn später Wasser steht, auch im Schwimmen. */
+  const SCHIEBER = [];
+  for(let i=0;i<3;i++){
+    const platz = wandPlatz(schieberRaeume[i], DECK + 1.15, 0.18);
+    if(!platz) return null;
+    SCHIEBER.push({ nr:i+1, ...platz, raum: schieberRaeume[i].id });
+  }
+
+  /* ---- Die Luke ----
+     So hoch, dass sie erst erreichbar ist, wenn alle drei Schieber offen
+     sind und das Wasser ganz oben steht. */
+  const lukePlatz = wandPlatz(lukeRaum, PEGEL[3] + 0.35, 0.16);
+  if(!lukePlatz) return null;
+  const LUKE_ORT = { ...lukePlatz, raum: lukeRaum.id };
+
+  /* ---- Schilder ----
+     Eines an jedem Schieber, eines an der Luke. Mehr braucht es nicht;
+     in einem Haus ohne Strom liest man ohnehin nur, was im Kegel liegt. */
+  const SCHILDER = [];
+  const roem = ['I','II','III'];
+  SCHIEBER.forEach((sc, i) => SCHILDER.push({
+    x: sc.x + Math.sin(sc.gier)*0.02, y: sc.y + 1.25, z: sc.z + Math.cos(sc.gier)*0.02,
+    gier: sc.gier, br:1.6, ho:0.8, zeilen:[{t:'SCHIEBER ' + roem[i], gross:true}] }));
+  SCHILDER.push({ x: LUKE_ORT.x + Math.sin(LUKE_ORT.gier)*0.02, y: LUKE_ORT.y - 1.9,
+    z: LUKE_ORT.z + Math.cos(LUKE_ORT.gier)*0.02, gier: LUKE_ORT.gier,
+    br:2.2, ho:1.1, zeilen:[{t:'NOTAUSSTIEG'},{t:'ÜBER DEM PEGEL'}] });
+
+  /* ---- Der Startplatz: trockenes Deck, Abstand zu Wand und Säule ---- */
+  const start = { x: (startRaum.x0+startRaum.x1)/2, z: (startRaum.z0+startRaum.z1)/2 };
+  for(const s of SAEULEN){
+    if(Math.hypot(s.x-start.x, s.z-start.z) < 1.6){ start.x += 2.4; start.z += 1.3; }
+  }
+
+  /* Ein Hallenbad ohne Becken ist keins. Und unter acht Räumen wird die
+     Anlage zu klein für drei Schieber und eine Luke. Lieber ein Wurf
+     mehr. */
+  if(RAEUME.filter(r => r.becken).length < 3) return null;
+  if(RAEUME.length < 8) return null;
+
+  return {
+    saat, RAEUME, FLICKEN, OEFFNUNGEN, SAEULEN, LEITERN, LICHTER,
+    SCHIEBER, LUKE_ORT, SCHILDER,
+    start, startRaum, lukeRaum, schieberRaeume, PEGEL,
+    karte: { x0: xs[0]-2, z0: zs[0]-2, x1: xs[SP]+2, z1: zs[RE]+2 },
+  };
+}
+
+/* Gewürfelt wird, bis ein Grundriss durchgeht. Das ist keine Notbremse,
+   sondern der übliche Weg: lieber ein Wurf mehr als eine Anlage, in der
+   ein Schieber hinter einer Wand ohne Tür steht. */
+let PLAN = null;
+for(let versuch = 0; versuch < 60 && !PLAN; versuch++)
+  PLAN = grundrissBauen((SAAT + versuch*7919) >>> 0);
+if(!PLAN) PLAN = grundrissBauen(1);
+
+const RAEUME = PLAN.RAEUME;
 const RAUM = {}; for(const r of RAEUME) RAUM[r.id] = r;
-
-/* Bodenflicken übersteuern den Raumboden; später gewinnt. */
-const FLICKEN = [
-  /* Die Schale der Ankunftsrotunde: sechs Bänder vom Deck bis auf den Grund */
-  { art:'kreis', cx:12, cz:11, r:2.6, y:-2.4 },
-  { art:'ring',  cx:12, cz:11, ri:2.6, ra:3.6, yi:-2.4, ya:-1.0 },
-  { art:'ring',  cx:12, cz:11, ri:3.6, ra:4.8, yi:-1.0, ya:-1.0 },
-  { art:'ring',  cx:12, cz:11, ri:4.8, ra:5.6, yi:-1.0, ya:0.35 },
-  { art:'ring',  cx:12, cz:11, ri:5.6, ra:6.6, yi:0.35, ya:0.35 },
-  { art:'ring',  cx:12, cz:11, ri:6.6, ra:7.2, yi:0.35, ya:1.8 },
-  /* Überlaufkanal: ein Keil aus der Schale nach Süden durch die Wand */
-  { art:'sektor', cx:12, cz:11, ri:4.4, ra:6.6,  a0:80*G2, a1:100*G2, yi:-1.0, ya:0.10 },
-  { art:'sektor', cx:12, cz:11, ri:6.6, ra:10.7, a0:80*G2, a1:100*G2, yi:0.10, ya:0.10 },
-  /* Schwimmerbecken in der Umkleidehalle */
-  { art:'rect', x0:33.2, z0:7.5, x1:40.0, z1:15.0, y:-0.9 },
-  { art:'rampe', x0:31.5, z0:7.5, x1:33.2, z1:15.0, achse:'x', ya:0.6, yb:-0.9 },
-  /* Tauchbecken und Podest in der Säulenhalle */
-  { art:'rect', x0:4.0, z0:27.0, x1:8.4, z1:31.0, y:-3.2 },
-  { art:'ring',  cx:17.5, cz:31.0, ri:2.8, ra:3.7, yi:2.6, ya:1.0 },
-  { art:'kreis', cx:17.5, cz:31.0, r:2.8, y:2.6 },
-  /* Große Halle: Insel in der Mitte, drei Trittinseln, Sims am Rand */
-  { art:'sektor', cx:34, cz:25, ri:9.3, ra:11.0, a0:210*G2, a1:150*G2, yi:4.3, ya:4.3 },
-  { art:'ring',  cx:34, cz:25, ri:2.8, ra:4.2, yi:4.5, ya:-1.0 },
-  { art:'kreis', cx:34, cz:25, r:2.8, y:4.5 },
-  { art:'kreis', cx:27.62, cz:26.71, r:1.5, y:3.9 },
-  { art:'kreis', cx:29.33, cz:20.33, r:1.5, y:3.9 },
-  { art:'kreis', cx:37.30, cz:19.28, r:1.5, y:3.9 },
-];
-
-/* Öffnungen: bei Rechtecken eine Kante mit Spanne, bei Kreisen ein
-   Winkelabschnitt. 'sturz' ist die Unterkante des Mauerwerks darüber. */
-const OEFFNUNGEN = [
-  { raum:'A', art:'bogen', a0:-9.5*G2, a1:9.5*G2, sturz:5.4 },      // A -> Gang
-  { raum:'A', art:'bogen', a0:79*G2,  a1:101*G2,  sturz:5.6 },      // A -> Überlaufkanal
-  { raum:'K', kante:'o', s0:9.4,  s1:12.6, sturz:5.4 },             // Gang -> Umkleide
-  { raum:'R', kante:'n', s0:10.2, s1:13.8, sturz:5.6 },             // Kanal -> Rotunde
-  { raum:'R', kante:'s', s0:10.4, s1:13.6, sturz:5.6, bruestung:1.9 },  // Kanal -> Säulenhalle
-  { raum:'C', kante:'o', s0:25.0, s1:28.6, sturz:5.6 },             // C -> Treppe zur großen Halle
-  { raum:'C', kante:'w', s0:28.2, s1:29.8, sturz:-1.6 },            // C -> Fluttunnel
-  { raum:'T', kante:'w', s0:28.2, s1:29.8, sturz:-1.6 },            // Tunnel -> Pumpenkeller
-  { raum:'D', art:'bogen', a0:159*G2, a1:182*G2, sturz:5.8 },       // D -> Treppe
-];
+const FLICKEN = PLAN.FLICKEN;
+const OEFFNUNGEN = PLAN.OEFFNUNGEN;
 
 /* ---------- Wo ist welcher Boden? ---------- */
-const AUSSEN = 999;
 const inRect = (o,x,z) => x>=o.x0 && x<=o.x1 && z>=o.z0 && z<=o.z1;
 function inRaum(r,x,z){
   return r.art === 'kreis' ? Math.hypot(x-r.cx, z-r.cz) <= r.r : inRect(r,x,z);
@@ -182,7 +467,7 @@ function pegelBei(x, z){
   return WASSER.h;
 }
 
-const KARTE = { x0:0, z0:0, x1:45.6, z1:36.6 };
+const KARTE = PLAN.karte;
 const KB = KARTE.x1 - KARTE.x0, KT = KARTE.z1 - KARTE.z0;
 
 /* ---------- Wände ---------- */
@@ -653,8 +938,6 @@ function abzug(liste, h){
 }
 
 /* ---------- Runde Böden und Inseln ---------- */
-polarBoden(RAUM.A, 72);
-polarBoden(RAUM.D, 96);
 for(const f of FLICKEN){
   if(f.art !== 'kreis') continue;
   if(Math.abs(f.cx-12)<0.01 && Math.abs(f.cz-11)<0.01) continue;   // konzentrisch, schon im Polarnetz
@@ -736,11 +1019,9 @@ function arkade(cx, cz, r, n, y0, yKapitell, br, bogenHoch){
     nimm('deck', g);
   }
 }
-arkade(12, 11, 8.8, 12, 1.8, 6.2, 0.62, true);
-arkade(34, 25, 7.9, 12, -1.0, 8.2, 0.86, true);
-for(const [x,z] of [[30.5,5.6],[30.5,16.4],[41.0,5.6],[41.0,16.4]]) saeule(x, z, 0.6, 5.6, 0.6);
-for(const [x,z] of [[7.0,25.6],[7.0,34.4],[12.5,25.6],[12.5,34.4],[19.5,25.6],[19.5,34.4]])
-  saeule(x, z, 1.0, 6.6, 0.56);
+/* Säulen, wo der Erzeuger welche gesetzt hat. Jede sperrt — der Kasten
+   dafür entsteht in saeule() selbst, aus derselben Beschreibung. */
+for(const sa of PLAN.SAEULEN) saeule(sa.x, sa.z, sa.y0, sa.y1, sa.br);
 
 /* ---------- Blendbögen: die Arkadenwand der Poolrooms ---------- */
 function blendbogen(achse, wert, a0, a1, y0, hoehe, breite, nachInnen){
@@ -763,32 +1044,44 @@ function blendbogen(achse, wert, a0, a1, y0, hoehe, breite, nachInnen){
     nimm('dunkel', g);
   }
 }
-blendbogen('z', 3.75,  29.0, 42.0, 0.6, 3.2, 1.7,  1);   // Nordwand Umkleide
-blendbogen('z', 18.25, 29.0, 42.0, 0.6, 3.2, 1.7, -1);   // Südwand Umkleide
-blendbogen('z', 35.85, 5.0, 21.0, 1.0, 3.0, 1.6, -1);    // Südwand Säulenhalle
-blendbogen('x', 4.15,  30.6, 35.4, 1.0, 3.0, 1.6,  1);   // Westwand Säulenhalle
+/* Blendbögen an den langen Außenwänden: eine nackte Wand von fünfzehn
+   Metern liest kein Auge als Schwimmbad. */
+for(const r of PLAN.RAEUME){
+  const kanten = [
+    ['x', r.x0 + 0.15, r.z0, r.z1,  1, 'w'],
+    ['x', r.x1 - 0.15, r.z0, r.z1, -1, 'o'],
+    ['z', r.z0 + 0.15, r.x0, r.x1,  1, 'n'],
+    ['z', r.z1 - 0.15, r.x0, r.x1, -1, 's'],
+  ];
+  for(const [achse, wert, a0, a1, rein, k] of kanten){
+    if(a1 - a0 < 9) continue;
+    /* Nur Wände ohne Durchgang: sonst steht ein Bogen in der Tür. */
+    if(PLAN.OEFFNUNGEN.some(o => o.raum === r.id && o.kante === k)) continue;
+    blendbogen(achse, wert, a0 + 1.2, a1 - 1.2, DECK, Math.min(3.2, r.decke - DECK - 1.4), 1.65, rein);
+  }
+}
 
 /* ---------- Beckenlinien: ohne sie liest kein Auge ein Schwimmbad ---------- */
 MAT.strich = nass(new T.MeshStandardMaterial({ color:0x18414a, roughness:0.5 }));
 sammlung.strich = [];
 roh.strich = { p:[], n:[], u:[] };
-for(const rr of [3.6, 4.8, 5.6, 6.6]){
-  const n = 72;
-  for(let s=0;s<n;s++){
-    const t0 = s/n*Math.PI*2, t1 = (s+1)/n*Math.PI*2;
-    const h0 = bodenBei(12+rr*Math.cos(t0), 11+rr*Math.sin(t0));
-    if(h0 === AUSSEN || h0 > 1.5) continue;
-    const p = [];
-    for(const [r2,t2] of [[rr-0.09,t0],[rr-0.09,t1],[rr+0.09,t1],[rr+0.09,t0]])
-      p.push([12+r2*Math.cos(t2), bodenBei(12+r2*Math.cos(t2), 11+r2*Math.sin(t2)) + 0.012,
-              11+r2*Math.sin(t2)]);
-    quad('strich', p[0],p[1],p[2],p[3], 1.0, 0,1,0);
+/* Zwei Bahnen je Becken, der Länge nach. */
+for(const r of PLAN.RAEUME){
+  const b = r.becken; if(!b) continue;
+  const y = b.y + 0.012;
+  if(b.laengs){
+    for(const t of [0.33, 0.67]){
+      const z = b.z0 + (b.z1-b.z0)*t;
+      quad('strich', [b.x0+b.rampe+0.3,y,z-0.08], [b.x1-0.3,y,z-0.08],
+                     [b.x1-0.3,y,z+0.08], [b.x0+b.rampe+0.3,y,z+0.08], 1.0, 0,1,0);
+    }
+  } else {
+    for(const t of [0.33, 0.67]){
+      const x = b.x0 + (b.x1-b.x0)*t;
+      quad('strich', [x-0.08,y,b.z0+b.rampe+0.3], [x-0.08,y,b.z1-0.3],
+                     [x+0.08,y,b.z1-0.3], [x+0.08,y,b.z0+b.rampe+0.3], 1.0, 0,1,0);
+    }
   }
-}
-for(const z of [8.9, 10.6, 12.3, 14.0]){
-  const y = -0.888;      // Beckenboden -0.90, zwei Zentimeter darüber
-  const p = [[33.4,y,z-0.08],[39.9,y,z-0.08],[39.9,y,z+0.08],[33.4,y,z+0.08]];
-  quad('strich', p[0],p[1],p[2],p[3], 1.0, 0,1,0);
 }
 
 /* ---------- Leuchtdecken: die Quelle des Lichts ist die Decke selbst ---------- */
@@ -805,22 +1098,15 @@ function leuchtFeld(x,z,br,ti,y){
   const m = new T.Mesh(new T.PlaneGeometry(br, ti), leuchtMat);
   m.rotation.x = Math.PI/2; m.position.set(x, y, z); welt.add(m);
 }
-leuchtScheibe(12, 11, 2.6, 7.54);
-leuchtRing(12, 11, 4.4, 6.6, 7.54);
-for(let i=0;i<8;i++){
-  const t = (i+0.5)/8*Math.PI*2;
-  leuchtFeld(12+9.5*Math.cos(t), 11+9.5*Math.sin(t), 1.3, 1.3, 7.53);
+/* Ein Raster toter Leuchtfelder unter jeder Decke. Sie geben kein Licht
+   — sie zeigen nur, wo einmal welches war. */
+for(const r of PLAN.RAEUME){
+  const nx = Math.max(1, Math.round((r.x1-r.x0)/5.5));
+  const nz = Math.max(1, Math.round((r.z1-r.z0)/5.5));
+  for(let i=0;i<nx;i++) for(let j=0;j<nz;j++)
+    leuchtFeld(r.x0 + (r.x1-r.x0)*(i+0.5)/nx, r.z0 + (r.z1-r.z0)*(j+0.5)/nz,
+               3.0, 0.9, r.decke - 0.06);
 }
-leuchtScheibe(34, 25, 5.4, 10.44);
-leuchtRing(34, 25, 7.4, 8.8, 10.44);
-for(const [x,z] of [[31.5,7.0],[38.0,7.0],[31.5,15.0],[38.0,15.0],[34.7,11.0]])
-  leuchtFeld(x, z, 3.6, 1.0, 6.14);
-for(const [x,z] of [[8.0,27.0],[15.0,27.0],[8.0,33.0],[15.0,33.0],[19.0,30.0]])
-  leuchtFeld(x, z, 3.2, 0.9, 7.14);
-leuchtFeld(25.0, 11.0, 2.6, 0.8, 5.34);
-leuchtFeld(23.3, 26.8, 2.2, 0.8, 6.54);
-const kellerBirne = new T.Mesh(new T.SphereGeometry(0.08, 8, 6), leuchtMat);
-kellerBirne.position.set(1.3, 1.95, 29.4); welt.add(kellerBirne);
 
 /* ---------- Geländer, Leitern, Schilder ---------- */
 function rohr(x0,y0,z0, x1,y1,z1, r){
@@ -850,9 +1136,9 @@ function leiter(cx, cz, winkel, oben, unten){
   for(let y = oben-0.62; y > unten+0.2; y -= 0.42)
     rohr(cx+dx*0.55+qx*0.26, y, cz+dz*0.55+qz*0.26, cx+dx*0.55-qx*0.26, y, cz+dz*0.55-qz*0.26, 0.028);
 }
-leiter(12 + 6.9*Math.cos(3.6), 11 + 6.9*Math.sin(3.6), 3.6 + Math.PI, 0.35, -1.0);
-leiter(12 + 6.9*Math.cos(5.8), 11 + 6.9*Math.sin(5.8), 5.8 + Math.PI, 0.35, -1.0);
-leiter(33.3, 11.0, Math.PI, 0.6, -0.9);          // am Fuß der Rampe ins Schwimmerbecken
+/* An jedem Becken eine Leiter, gegenüber der Rampe. Sie sperrt wie alles
+   andere auch — durch die Holme läuft niemand mehr. */
+for(const l of PLAN.LEITERN) leiter(l.x, l.z, l.winkel, l.oben, l.unten);
 
 function schildTex(zeilen, grund, tinte){
   const c = cv(512, 256), g = c.getContext('2d');
@@ -907,25 +1193,17 @@ function schieberBau(nr, x, y, z, gier){
   SCHIEBER.push(s);
   return s;
 }
-schieberBau(1, 42.55, 1.90, 11.00, -Math.PI/2);
-schieberBau(2, 18.30, 3.55, 31.00, -Math.PI/2);
-schieberBau(3,  0.58, 1.15, 29.40,  Math.PI/2);
+for(const sc of PLAN.SCHIEBER) schieberBau(sc.nr, sc.x, sc.y, sc.z, sc.gier);
 
-schild(42.72, 3.1, 11.0, -Math.PI/2, 1.6, 0.8, [{t:'SCHIEBER I',gross:true}], '#e9e2c9', '#20261f');
-schild(18.45, 4.6, 31.0, -Math.PI/2, 1.5, 0.75, [{t:'SCHIEBER II',gross:true}], '#e9e2c9', '#20261f');
-schild(0.44, 1.95, 29.4,  Math.PI/2, 1.2, 0.6, [{t:'SCHIEBER III',gross:true}], '#e9e2c9', '#20261f');
-schild(12.0, 4.2, 1.0, 0, 3.4, 1.7, [{t:'HALLENBAD'},{t:'RIESELSTRASSE 14'}], '#eef1ea', '#232a26');
-schild(12.0, 3.2, 21.05, 0, 2.8, 1.4, [{t:'ÜBERLAUF'},{t:'NUR SCHWIMMEND'}], '#e4d49a', '#241f12');
-schild(28.05, 3.2, 11.0, -Math.PI/2, 1.8, 0.9, [{t:'UMKLEIDE'},{t:'SCHIEBER I'}], '#eef1ea', '#232a26');
-schild(22.05, 3.6, 26.8, -Math.PI/2, 2.6, 1.3, [{t:'GROSSE HALLE'},{t:'NOTAUSSTIEG OST'}], '#eef1ea', '#232a26');
-schild(4.25, 1.9, 29.0, Math.PI/2, 1.5, 0.75, [{t:'FLUTTUNNEL'},{t:'TAUCHEN'}], '#e4d49a', '#241f12');
-schild(17.5, 3.0, 33.9, 0, 2.2, 1.1, [{t:'SPRUNGBECKEN'},{t:'3,20 m'}], '#eef1ea', '#232a26');
+for(const sd of PLAN.SCHILDER)
+  schild(sd.x, sd.y, sd.z, sd.gier, sd.br, sd.ho, sd.zeilen, '#e9e2c9', '#20261f');
 
 /* ---------- Die Luke ---------- */
-const LUKE = { pos:new T.Vector3(44.72, 5.45, 25.0), offen:false };
+const LUKE = { pos:new T.Vector3(PLAN.LUKE_ORT.x, PLAN.LUKE_ORT.y, PLAN.LUKE_ORT.z),
+               offen:false };
 {
   const gr = new T.Group();
-  gr.position.copy(LUKE.pos); gr.rotation.y = -Math.PI/2;
+  gr.position.copy(LUKE.pos); gr.rotation.y = PLAN.LUKE_ORT.gier;
   const rahmen = new T.Mesh(entIndex(new T.BoxGeometry(2.0, 2.6, 0.18)), MAT.rost);
   rahmen.position.z = -0.06; gr.add(rahmen);
   const tuer = new T.Mesh(entIndex(new T.BoxGeometry(1.6, 2.2, 0.14)),
@@ -1028,17 +1306,7 @@ function lampenSchritt(t, dt){
     e.licht.intensity = e.voll * v;
   }
 }
-lampe(12.0, 6.6, 11.0, 0xdcefff, 46, 16, 'zuckt');
-/* Die Lampen hängen weit oben unter der Decke. Tief gesetzt brennen sie
-   die nächste Fläche weiß aus — das sah aus wie ein Loch in der Wand. */
-lampe(34.0, 9.4, 25.0, 0xdcefff, 70, 30, 'zuckt');
-lampe(29.0, 8.6, 21.0, 0xdcefff, 28, 18, 'aus');
-lampe(29.0, 8.6, 29.0, 0xdcefff, 28, 18, 'aus');
-lampe(39.5, 8.6, 25.0, 0xdcefff, 28, 18, 'an');
-lampe(34.8, 5.4, 11.0, 0xdcefff, 34, 16, 'aus');
-lampe(12.0, 6.0, 30.0, 0xdcefff, 36, 16, 'an');
-lampe(25.0, 4.0, 11.0, 0xdcefff, 18, 10, 'aus');
-lampe(1.30, 1.90, 29.4, 0xffc98a, 16,  7, 'zuckt');
+for(const li of PLAN.LICHTER) lampe(li.x, li.y, li.z, 0xdcefff, li.staerke, li.weite, li.art);
 if(Q.schatten){
   const s = new T.DirectionalLight(0xbcd2d6, 0.07);
   s.position.set(20, 26, 6); s.target.position.set(26, 0, 22);
@@ -1249,7 +1517,10 @@ const wasserGeo = new T.PlaneGeometry(KB, KT, Math.ceil(KB/0.5), Math.ceil(KT/0.
 wasserGeo.rotateX(-Math.PI/2);
 wasserGeo.translate(KARTE.x0 + KB/2, 0, KARTE.z0 + KT/2);
 const wasserMat = wasserMaterial(spiegelRT ? spiegelRT.texture : null);
-wasserMat.uniforms.uAusschnitt.value.set(RAUM.P.x0-0.2, RAUM.P.z0-0.2, RAUM.P.x1+0.2, RAUM.P.z1+0.2);
+/* Es gibt keinen Raum mehr, in dem eine Luftblase steht und die
+   Wasserfläche deshalb ausgespart werden müsste. Ein leerer Kasten
+   schneidet nichts aus. */
+wasserMat.uniforms.uAusschnitt.value.set(0, 0, -1, -1);
 const wasserNetz = new T.Mesh(wasserGeo, wasserMat);
 wasserNetz.frustumCulled = false;
 wasserNetz.renderOrder = 5;
@@ -1257,9 +1528,9 @@ scene.add(wasserNetz);
 
 /* Der Pumpenkeller hat sein eigenes, tieferes Wasser — die Luft darin
    kommt nicht heraus. */
-const kellerGeo = new T.PlaneGeometry(RAUM.P.x1-RAUM.P.x0, RAUM.P.z1-RAUM.P.z0, 8, 14);
+const kellerGeo = new T.PlaneGeometry(1, 1, 2, 2);
 kellerGeo.rotateX(-Math.PI/2);
-kellerGeo.translate((RAUM.P.x0+RAUM.P.x1)/2, 0, (RAUM.P.z0+RAUM.P.z1)/2);
+kellerGeo.translate(-999, -999, -999);   // liegt außerhalb, wird nie gezeigt
 const kellerMat = wasserMaterial(null);
 kellerMat.uniforms.uHimmel.value.setHex(0x9fb0a8);
 const kellerNetz = new T.Mesh(kellerGeo, kellerMat);
@@ -1387,7 +1658,7 @@ postScene.add(new T.Mesh(new T.PlaneGeometry(2,2), postMat));
 /* Eine Handlampe hat keinen Rand: eine helle Mitte, von dort fällt es ab,
    bis nichts mehr übrig ist. Reichweite 0 heißt unbegrenzt — den Abfall
    besorgt das Quadratgesetz, nicht ein abgeschnittener Kegel. */
-const LAMPE = new T.SpotLight(0xeaf2ff, 52, 0, 0.60, 0.90, 2);
+const LAMPE = new T.SpotLight(0xeaf2ff, 78, 0, 0.95, 1.0, 2);
 LAMPE.castShadow = Q.schatten;
 if(Q.schatten){
   LAMPE.shadow.mapSize.set(1024,1024);
@@ -1397,7 +1668,7 @@ if(Q.schatten){
 scene.add(LAMPE); scene.add(LAMPE.target);
 /* Jede Lampe streut auch zur Seite — ohne das steht man in einem
    schwarzen Loch mit einem Scheinwerfer in der Hand. */
-const NAHLICHT = new T.PointLight(0xdfeaf6, 2.0, 0, 2);
+const NAHLICHT = new T.PointLight(0xdfeaf6, 4.5, 0, 2);
 scene.add(NAHLICHT);
 const LAMPENZUSTAND = { flacker: 1, naechster: 6 + Math.random()*12, dauer: 0 };
 const _lampRicht = new T.Vector3(), _lampRechts = new T.Vector3(), _lampPos = new T.Vector3();
@@ -1426,10 +1697,10 @@ function lampeSchritt(dt){
   /* Unter Wasser trägt der Kegel kaum, dafür streut er blau: das Wasser
      schluckt das Licht viel schneller als die Luft. */
   LAMPE.distance = nass ? 11 : 0;
-  LAMPE.angle = nass ? 0.70 : 0.60;
+  LAMPE.angle = nass ? 1.0 : 0.95;
   LAMPE.color.setHex(nass ? 0xa8dcf0 : 0xeaf2ff);
-  LAMPE.intensity = (nass ? 30 : 52) * LAMPENZUSTAND.flacker;
-  NAHLICHT.intensity = (nass ? 1.3 : 2.0) * LAMPENZUSTAND.flacker;
+  LAMPE.intensity = (nass ? 42 : 78) * LAMPENZUSTAND.flacker;
+  NAHLICHT.intensity = (nass ? 2.6 : 4.5) * LAMPENZUSTAND.flacker;
 }
 
 /* ======================= 7  Die Figur ======================= */
@@ -1439,10 +1710,9 @@ const SCHWIMM_TIEFE = 1.35;        // ab hier trägt das Wasser — und ab hier 
 const SCHWIMM_UNTER = 0.55;        // so tief hängt der Körper beim Schwimmen
 
 const P = {
-  /* Der Startplatz liegt in der Lücke zwischen zwei Arkadensäulen. Genau
-     auf 11.0 stand eine davon — seit die Säulen sperren, hätte man dort
-     festgesteckt. */
-  x: 3.4, z: 12.7, y: 1.8,         // y = Fußhöhe (an Land) bzw. Augenhöhe beim Tauchen
+  /* Der Startplatz kommt aus dem Grundriss: trockenes Deck, Abstand zu
+     Wand und Säule. */
+  x: PLAN.start.x, z: PLAN.start.z, y: DECK,   // y = Fußhöhe bzw. Augenhöhe beim Tauchen
   vy: 0,
   gier: -Math.PI/2, nick: 0,
   gierZ: -Math.PI/2, nickZ: 0,      // wohin der Finger zeigt; die Kamera zieht nach
@@ -1452,19 +1722,49 @@ const P = {
   luft: GR.luft, kraft: 1,
   bob: 0, schrittWeg: 0,
   laerm: 0,
-  halt: { x:3.4, z:12.7, y:1.8 },  // letzter trockener Stand
+  halt: { x:PLAN.start.x, z:PLAN.start.z, y:DECK },  // letzter trockener Stand
   tot: 0, tode: 0,
 };
 
+/* ---------- Wandraster ----------
+   In einem Haus dieser Größe stehen schnell zweihundert Wandstücke in der
+   Liste. Bei jedem Schritt alle zu prüfen, kostet auf dem Handy spürbar —
+   also liegen sie in Feldern von vier Metern, und geprüft wird nur, was
+   in der Nähe steht. Dieselbe Antwort, ein Bruchteil der Arbeit. */
+const WG = 4.0;
+const wgx = Math.ceil(KB/WG) + 1, wgz = Math.ceil(KT/WG) + 1;
+const WGITTER = new Array(wgx*wgz).fill(null);
+function wandRasterBauen(){
+  WGITTER.fill(null);
+  for(const liste of [WAENDE, SPERREN]) for(const w of liste){
+    const r = Math.hypot(w.hw, w.hd) + RADIUS + 0.1;
+    const i0 = Math.max(0, Math.floor((w.cx-r-KARTE.x0)/WG));
+    const i1 = Math.min(wgx-1, Math.floor((w.cx+r-KARTE.x0)/WG));
+    const j0 = Math.max(0, Math.floor((w.cz-r-KARTE.z0)/WG));
+    const j1 = Math.min(wgz-1, Math.floor((w.cz+r-KARTE.z0)/WG));
+    for(let j=j0;j<=j1;j++) for(let i=i0;i<=i1;i++){
+      const k = j*wgx+i;
+      (WGITTER[k] || (WGITTER[k] = [])).push(w);
+    }
+  }
+}
+function waendeBei(x, z){
+  const i = Math.floor((x-KARTE.x0)/WG), j = Math.floor((z-KARTE.z0)/WG);
+  if(i<0||j<0||i>=wgx||j>=wgz) return null;
+  return WGITTER[j*wgx+i];
+}
+/* Alle Wände und Sperren stehen zu diesem Zeitpunkt: Räume, Säulen,
+   Leitern, Schieberräder. Danach kommt nichts mehr dazu. */
+wandRasterBauen();
 function wandTrifft(x, z, fuss, kopf){
   if(bodenBei(x,z) === AUSSEN) return true;
-  for(const liste of [WAENDE, SPERREN]){
-    for(const w of liste){
-      if(kopf <= w.y0 || fuss >= w.y1) continue;
-      const dx = x-w.cx, dz = z-w.cz;
-      const laengs = dx*w.co + dz*w.si, quer = -dx*w.si + dz*w.co;
-      if(Math.abs(laengs) < w.hw+RADIUS && Math.abs(quer) < w.hd+RADIUS) return true;
-    }
+  const nah = waendeBei(x, z);
+  if(!nah) return false;
+  for(const w of nah){
+    if(kopf <= w.y0 || fuss >= w.y1) continue;
+    const dx = x-w.cx, dz = z-w.cz;
+    const laengs = dx*w.co + dz*w.si, quer = -dx*w.si + dz*w.co;
+    if(Math.abs(laengs) < w.hw+RADIUS && Math.abs(quer) < w.hd+RADIUS) return true;
   }
   return false;
 }
@@ -1684,7 +1984,8 @@ function navBau(){
         for(const u of plaetze){
           const o = u + KOERPER;
           let offen = 1;
-          for(const wd of WAENDE){
+          const nahe = waendeBei(x, z);
+          if(nahe) for(const wd of nahe){
             if(o <= wd.y0 || u >= wd.y1) continue;
             const dx = x-wd.cx, dz = z-wd.cz;
             const la = dx*wd.co + dz*wd.si, qu = -dx*wd.si + dz*wd.co;
@@ -1740,6 +2041,14 @@ function navBfs(sx, sz){
    holen kann es dich nur, solange du schwimmst. Wenn du dich rettest,
    kommt es bis an den Rand deines trockenen Flecks und bleibt dort
    stehen und sieht dich an. */
+/* Sie wartet im tiefsten Becken der Anlage — dort steht am Anfang schon
+   Wasser, und dort ist sie zuerst erreichbar. */
+const MON_START = (() => {
+  let tiefstes = null;
+  for(const r of PLAN.RAEUME) if(r.becken && (!tiefstes || r.becken.y < tiefstes.y)) tiefstes = r.becken;
+  return tiefstes ? { x:(tiefstes.x0+tiefstes.x1)/2, z:(tiefstes.z0+tiefstes.z1)/2 }
+                  : { x:PLAN.start.x + 6, z:PLAN.start.z };
+})();
 const MON = {
   x: 12.0, z: 11.0, y: 0.9, gier: 0,
   wach: false, jagt: 0, weissX: 12, weissZ: 11, weissT: -99,
@@ -2457,18 +2766,18 @@ function zeige(el){
   $('steuer').classList.toggle('an', !el && IS_TOUCH);
 }
 function neuStart(){
-  P.x = 3.4; P.z = 12.7; P.y = 1.8; P.vy = 0;
+  P.x = PLAN.start.x; P.z = PLAN.start.z; P.y = DECK; P.vy = 0;
   P.gier = P.gierZ = -Math.PI/2; P.nick = P.nickZ = -0.04; P.schwung = P.kipp = 0;
   P.modus = 'gehen'; P.luft = GR.luft; P.kraft = 1;
-  P.halt = { x:3.4, z:12.7, y:1.8 };
+  P.halt = { x:PLAN.start.x, z:PLAN.start.z, y:DECK };
   for(const s of SCHIEBER){
     s.offen = false; s.dreht = 0; s.rad.rotation.z = 0;
     s.lampe.material = new T.MeshBasicMaterial({ color:0xd8452e });
   }
   WASSER.h = WASSER.ziel = 1.6;
   navBau();
-  MON.x = 12.0; MON.z = 11.0; MON.wach = true; MON.jagt = 0;
-  MON.weissX = 12.0; MON.weissZ = 11.0; MON.abstand = 99;
+  MON.x = MON_START.x; MON.z = MON_START.z; MON.wach = true; MON.jagt = 0;
+  MON.weissX = MON_START.x; MON.weissZ = MON_START.z; MON.abstand = 99;
   S.t = 0; S.tode = 0; S.spulT = 0;
   $('schieberZahl').textContent = '0/3';
   melde('DAS BECKEN VOR DIR IST TIEF. DA IST ETWAS DRIN.', 4.5);
@@ -2524,8 +2833,8 @@ function wiederAufsetzen(){
   P.x = P.halt.x; P.z = P.halt.z; P.y = P.halt.y;
   P.modus = 'gehen'; P.vy = 0; P.luft = GR.luft; P.kraft = 1;
   P.taucht = false;
-  MON.jagt = 0; MON.weissX = 12.0; MON.weissZ = 11.0;
-  MON.x = 12.0; MON.z = 11.0;
+  MON.jagt = 0; MON.weissX = MON_START.x; MON.weissZ = MON_START.z;
+  MON.x = MON_START.x; MON.z = MON_START.z;
   S.phase = 'spiel'; zeige(null);
 }
 function endBild(titel, text){
@@ -2599,7 +2908,7 @@ function spiegelZeichnen(){
 
 function zeichnen(){
   const nass = kopfNass();
-  const kellerH = Math.min(WASSER.h, RAUM.P.luft);
+  const kellerH = -99;
   UNI.uZeit.value = ZEIT.t;
   UNI.uWasser.value = WASSER.h;
   blickRichtung(_blick);
@@ -2611,7 +2920,7 @@ function zeichnen(){
     m.uniforms.uLampe.value = S.phase === 'menu' ? 0.6 : LAMPENZUSTAND.flacker;
     m.uniforms.uKegel.value = LAMPE.angle;
   }
-  kellerNetz.visible = kellerH > RAUM.P.boden + 0.05;
+  kellerNetz.visible = false;
 
   scene.fog.color.copy(nass ? WASSER_NEBEL : LUFT_NEBEL);
   scene.fog.density = nass ? 0.115 : 0.019;
@@ -2762,7 +3071,7 @@ window.PR = {
   setz(x,z,modus){ P.x=x; P.z=z; P.y=bodenBei(x,z); P.modus=modus||'gehen'; P.vy=0; },
   blick(g,n){ P.gier=P.gierZ=g; if(n!==undefined) P.nick=P.nickZ=n; },
   wasserAuf(h){ WASSER.h = WASSER.ziel = h; navBau(); },
-  monWeg(){ MON.x = 12; MON.z = 11; MON.jagt = 0; MON.weissX=12; MON.weissZ=11; },
+  monWeg(){ MON.x = MON_START.x; MON.z = MON_START.z; MON.jagt = 0; MON.weissX=MON_START.x; MON.weissZ=MON_START.z; },
   boden:(x,z)=>bodenBei(x,z), decke:(x,z)=>deckeBei(x,z),
   spiegelAus(an){ PR._spiegelAus = !an; },
   zeigeSpiegel(an){ postMat.uniforms.uBild.value = an && spiegelRT ? spiegelRT.texture : bildRT.texture; },
@@ -2782,7 +3091,7 @@ window.PR = {
   monFelder(){ navBau(); let n = 0; for(const v of navFrei) n += v; return n; },
   monTempo(){ return GR.jagd; },
   P, WASSER, MON, S, SCHIEBER, RAEUME, FLICKEN, WAENDE, SPERREN, IN,
-  welt, T, SND,
+  welt, T, SND, PLAN,
 };
 bild();
 
