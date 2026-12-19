@@ -45,7 +45,7 @@ renderer.outputColorSpace = T.SRGBColorSpace;
 /* Neutral statt ACES: ACES zieht helle Flächen ins Orange, und in einem
    Haus aus weißen Kacheln sieht man diesen Gelbstich sofort. */
 renderer.toneMapping = T.NeutralToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMappingExposure = 0.70;
 renderer.shadowMap.enabled = Q.schatten;
 renderer.shadowMap.type = T.PCFSoftShadowMap;
 
@@ -1273,8 +1273,11 @@ for(const k in sammlung){
    zurück, was sie abbekommt. Genau das ist der Unterschied zwischen einer
    dunklen Halle und einem schwarzen Bild mit einem Fleck darin: man liest
    den Raum noch, man sieht die Bögen und den Beckenrand — nur eben kaum. */
-scene.add(new T.HemisphereLight(0x4d5f62, 0x151a1c, 0.38));
-scene.add(new T.AmbientLight(0x30403f, 0.14));
+/* Praktisch nichts. In einem gefluteten Haus ohne Strom gibt es kein
+   Grundlicht — es gibt die Lampe in deiner Hand, ein paar Leuchten, die
+   noch zucken, und das Wasser, das zurückwirft, was es abbekommt. */
+scene.add(new T.HemisphereLight(0x2c383a, 0x0d1112, 0.030));
+scene.add(new T.AmbientLight(0x1a2222, 0.012));
 
 /* Ein paar Leuchten hängen noch an irgendeiner Leitung. Sie sind keine
    Beleuchtung mehr, sondern Wegmarken: man sieht sie von weitem durch die
@@ -1674,7 +1677,7 @@ postScene.add(new T.Mesh(new T.PlaneGeometry(2,2), postMat));
 /* Eine Handlampe hat keinen Rand: eine helle Mitte, von dort fällt es ab,
    bis nichts mehr übrig ist. Reichweite 0 heißt unbegrenzt — den Abfall
    besorgt das Quadratgesetz, nicht ein abgeschnittener Kegel. */
-const LAMPE = new T.SpotLight(0xeaf2ff, 78, 0, 0.95, 1.0, 2);
+const LAMPE = new T.SpotLight(0xe6f0ff, 62, 0, 0.72, 0.85, 2);
 LAMPE.castShadow = Q.schatten;
 if(Q.schatten){
   LAMPE.shadow.mapSize.set(1024,1024);
@@ -1684,7 +1687,7 @@ if(Q.schatten){
 scene.add(LAMPE); scene.add(LAMPE.target);
 /* Jede Lampe streut auch zur Seite — ohne das steht man in einem
    schwarzen Loch mit einem Scheinwerfer in der Hand. */
-const NAHLICHT = new T.PointLight(0xdfeaf6, 4.5, 0, 2);
+const NAHLICHT = new T.PointLight(0xdfeaf6, 1.6, 0, 2);
 scene.add(NAHLICHT);
 const LAMPENZUSTAND = { flacker: 1, naechster: 6 + Math.random()*12, dauer: 0 };
 const _lampRicht = new T.Vector3(), _lampRechts = new T.Vector3(), _lampPos = new T.Vector3();
@@ -1713,10 +1716,10 @@ function lampeSchritt(dt){
   /* Unter Wasser trägt der Kegel kaum, dafür streut er blau: das Wasser
      schluckt das Licht viel schneller als die Luft. */
   LAMPE.distance = nass ? 11 : 0;
-  LAMPE.angle = nass ? 1.0 : 0.95;
+  LAMPE.angle = nass ? 0.86 : 0.72;
   LAMPE.color.setHex(nass ? 0xa8dcf0 : 0xeaf2ff);
-  LAMPE.intensity = (nass ? 42 : 78) * LAMPENZUSTAND.flacker;
-  NAHLICHT.intensity = (nass ? 2.6 : 4.5) * LAMPENZUSTAND.flacker;
+  LAMPE.intensity = (nass ? 34 : 62) * LAMPENZUSTAND.flacker;
+  NAHLICHT.intensity = (nass ? 1.1 : 1.6) * LAMPENZUSTAND.flacker;
 }
 
 /* ======================= 7  Die Figur ======================= */

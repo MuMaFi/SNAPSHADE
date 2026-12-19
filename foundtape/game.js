@@ -68,9 +68,9 @@ const CFG = {
   drainNv:    0.62,
   batteryGain: 26,
 
-  exposure:   0.72,
-  lightPower: 34,
-  fog:        0.038,
+  exposure:   0.55,
+  lightPower: 26,
+  fog:        0.055,
   vhs:        0.42,
   yellow:     PARAMS.has('yellow') ? +PARAMS.get('yellow') : 1.0,   // Gelbstich, 0 = aus, 1 = voll
   lens:       0.34
@@ -314,7 +314,7 @@ const stainMap = new THREE.CanvasTexture(stainAlpha());
 /* Wie stark ein Material die Umgebung annimmt. In einem Haus ohne Strom
    ist das wenig: die Umgebungskarte soll Oberflächen lesbar machen, nicht
    den Raum beleuchten. */
-const UMG = 0.30;
+const UMG = 0.11;
 const MAT = {
   /* Tapete. Rauheit und Prägung kommen aus der Aufnahme: sie glänzt
      nicht, aber streifendes Licht arbeitet das Muster heraus. */
@@ -658,8 +658,12 @@ function blendeSchritt(dt){
   camera.getWorldDirection(_blickRi);
   const l = Math.hypot(_blickRi.x, _blickRi.z) || 1;
   const dx = _blickRi.x/l, dz = _blickRi.z/l;
+  /* Schrittweite deutlich unter der Wanddicke. Mit vierzig Zentimetern
+     wurde eine Wand von vierundzwanzig regelmäßig übersprungen: die
+     Messung meldete freie Sicht, die Blende riss auf, und man stand vor
+     einer weiß ausgebrannten Fläche. */
   let d = 15;
-  for(let t = 0.6; t <= 15; t += 0.4){
+  for(let t = 0.5; t <= 15; t += 0.11){
     if(!freiBei(S.pos.x + dx*t, S.pos.z + dz*t)){ d = t; break; }
   }
   SICHTWEITE = d;
@@ -750,67 +754,10 @@ wallMesh.castShadow = wallMesh.receiveShadow = quality.shadows;
 baseMesh.receiveShadow = quality.shadows;
 scene.add(wallMesh, baseMesh);
 
-/* ---------- Kantenschatten ----------
-   Das Einzige, was ein Bild wie dieses sofort flach aussehen lässt, ist
-   die fehlende Verschattung in den Kanten. In einem echten Raum kommt
-   dort, wo Wand und Boden zusammenstoßen, kaum noch Licht hin — nicht
-   weil etwas davorsteht, sondern weil die Hälfte des Himmels verdeckt
-   ist. Eine volle Berechnung dafür kostet auf dem Handy zu viel; ein
-   Streifen mit weichem Verlauf entlang jeder Wand kostet fast nichts und
-   macht denselben Unterschied: der Boden hört auf zu schweben, die Wände
-   stehen darauf. */
-const aoCv = cv(8, 64), aoX = aoCv.getContext('2d');
-{
-  const g = aoX.createLinearGradient(0, 0, 0, 64);
-  g.addColorStop(0.00, 'rgba(0,0,0,0.62)');
-  g.addColorStop(0.28, 'rgba(0,0,0,0.26)');
-  g.addColorStop(0.62, 'rgba(0,0,0,0.07)');
-  g.addColorStop(1.00, 'rgba(0,0,0,0)');
-  aoX.fillStyle = g; aoX.fillRect(0, 0, 8, 64);
-}
-const aoTex = new THREE.CanvasTexture(aoCv);
-aoTex.minFilter = aoTex.magFilter = THREE.LinearFilter;
-MAT.ao = new THREE.MeshBasicMaterial({ map:aoTex, transparent:true, depthWrite:false,
-  fog:true, polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-2 });
-
-{
-  /* Zwei Streifen je Wandstück: einer liegt auf dem Boden an der Wand,
-     einer klebt an der Wand über dem Boden. Zusammen ergeben sie die
-     Kehle, die jede Raumecke hat. */
-  const n = segs.length * 2;
-  const bodenAO = new THREE.InstancedMesh(new THREE.PlaneGeometry(CS, 0.85), MAT.ao, n);
-  const wandAO  = new THREE.InstancedMesh(new THREE.PlaneGeometry(CS, 0.70), MAT.ao, n);
-  const deckeAO = new THREE.InstancedMesh(new THREE.PlaneGeometry(CS, 0.55), MAT.ao, n);
-  const m4b = new THREE.Matrix4(), qb = new THREE.Quaternion(),
-        eb = new THREE.Euler(), vb = new THREE.Vector3(), sb = new THREE.Vector3(1,1,1);
-  let k = 0;
-  for(const sg of segs){
-    const [sx, sz, ry] = sg;
-    /* Senkrecht zur Wand: dorthin wandert der Streifen, auf beide Seiten. */
-    const nx = Math.cos(ry), nz = -Math.sin(ry);
-    for(const seite of [1, -1]){
-      // auf dem Boden
-      eb.set(-Math.PI/2, 0, ry + (seite > 0 ? 0 : Math.PI), 'XYZ');
-      qb.setFromEuler(eb);
-      vb.set(sx + nx*seite*(0.12 + 0.425), 0.016, sz + nz*seite*(0.12 + 0.425));
-      bodenAO.setMatrixAt(k, m4b.compose(vb, qb, sb));
-      // an der Wand, über dem Boden
-      eb.set(0, ry + (seite > 0 ? 0 : Math.PI), 0, 'XYZ');
-      qb.setFromEuler(eb);
-      vb.set(sx + nx*seite*0.135, 0.35, sz + nz*seite*0.135);
-      wandAO.setMatrixAt(k, m4b.compose(vb, qb, sb));
-      // an der Wand, unter der Decke — dort verläuft es andersherum
-      eb.set(Math.PI, ry + (seite > 0 ? 0 : Math.PI), 0, 'XYZ');
-      qb.setFromEuler(eb);
-      vb.set(sx + nx*seite*0.135, WH - 0.275, sz + nz*seite*0.135);
-      deckeAO.setMatrixAt(k, m4b.compose(vb, qb, sb));
-      k++;
-    }
-  }
-  bodenAO.count = wandAO.count = deckeAO.count = k;
-  bodenAO.renderOrder = wandAO.renderOrder = deckeAO.renderOrder = 2;
-  scene.add(bodenAO, wandAO, deckeAO);
-}
+/* Die Kantenschatten sind raus. Ein Streifen, der um jede Wand
+   herumläuft, ist kein Schatten: er liegt überall gleich, egal wo das
+   Licht herkommt, und genau das sieht man. Was hier Schatten wirft,
+   wirft sie jetzt richtig — von der Lampe, mit einer Schattenkarte. */
 
 const PW = 1.55;
 const pilMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(PW, WH, PW), MAT.wall2, Math.max(1,PILLARS.length));
@@ -986,8 +933,13 @@ for(let i=0;i<quality.lights;i++){
    obwohl weit und breit keine Leuchte brannte. Der untere Ton ist der
    Rückwurf vom Boden: in einem Raum mit Licht ist die Decke vor allem
    von unten beleuchtet, nicht von den Leuchten, die in ihr stecken. */
-scene.add(new THREE.HemisphereLight(0x4a525c, 0x322c22, 0.055));
-scene.add(new THREE.AmbientLight(0x23262c, 0.022));
+/* Praktisch nichts. In einem Haus ohne Strom gibt es kein Grundlicht —
+   es gibt die Lampe in deiner Hand und das, was weit hinten noch an
+   einer Leitung hängt. Alles andere ist schwarz, und das ist nicht
+   Sparsamkeit, sondern der ganze Punkt: man sieht nur, wohin man
+   leuchtet, und das Haus endet drei Meter vor einem. */
+scene.add(new THREE.HemisphereLight(0x2a3038, 0x14120e, 0.014));
+scene.add(new THREE.AmbientLight(0x101216, 0.010));
 
 // Nachtsicht-Aufheller am Camcorder
 const nvLight = new THREE.PointLight(0xcfe4ff, 0, 0, 2);
@@ -1002,8 +954,11 @@ scene.add(nvLight);
    dem Bild läuft, und der Saum geht über den ganzen Kegel — man sieht
    keine Kante, sondern nur, dass es nach außen hin weniger wird.
    Reichweite 0 heißt unbegrenzt; den Abfall besorgt das Quadratgesetz. */
-const LAMPE = new THREE.SpotLight(0xf6efe0, 24, 0, 1.02, 1.0, 2);
-LAMPE.castShadow = quality.shadows;
+/* Die Lampe ist jetzt die Lichtquelle, nicht ein Zusatz. Enger als
+   vorher, damit es einen Kegel gibt statt einer Aufhellung, und mit
+   einem weichen Saum, damit man keine Kante sieht. */
+const LAMPE = new THREE.SpotLight(0xf3ead6, 42, 0, 0.72, 0.85, 2);
+LAMPE.castShadow = true;   // auch auf der kleinsten Stufe: sie ist das Licht
 if(quality.shadows){
   LAMPE.shadow.mapSize.set(1024, 1024);
   LAMPE.shadow.camera.near = 0.3; LAMPE.shadow.camera.far = 32;
@@ -1012,9 +967,60 @@ if(quality.shadows){
 scene.add(LAMPE); scene.add(LAMPE.target);
 /* Jede Lampe streut auch zur Seite — ohne das steht man in einem
    schwarzen Loch mit einem Scheinwerfer in der Hand. */
-const NAHLICHT = new THREE.PointLight(0xe8e0cc, 2.3, 0, 2);
+const NAHLICHT = new THREE.PointLight(0xe8e0cc, 1.1, 0, 2);
 scene.add(NAHLICHT);
 /* Ein müder Kontakt: alle paar Sekunden setzt sie kurz aus. */
+/* ---------- Der Kegel in der Luft ----------
+   Das, was einen Lichtkegel echt aussehen lässt, ist nicht die Fläche,
+   die er beleuchtet, sondern der Staub dazwischen. Ohne das sieht eine
+   Taschenlampe im Dunkeln aus wie ein heller Fleck auf einer Wand; mit
+   ihm sieht man, dass Licht durch den Raum geht.
+   Gerechnet wird das als Mantel eines Kegels, der sich dort aufhellt, wo
+   man schräg hindurchsieht — da liegt mehr Luft hinter dem Bildpunkt.
+   Er wird addiert, nicht gemischt, und er wird von Wänden verdeckt wie
+   alles andere: so endet der Kegel dort, wo er auftrifft. */
+const KEGEL_L = 13;
+const kegelGeo = new THREE.ConeGeometry(KEGEL_L*0.46, KEGEL_L, 28, 1, true);
+kegelGeo.translate(0, -KEGEL_L/2, 0);        // Spitze in den Ursprung
+kegelGeo.rotateX(-Math.PI/2);                 // Achse auf -z, wie der Blick
+const kegelMat = new THREE.ShaderMaterial({
+  uniforms: { uStaerke:{value:0}, uFarbe:{value:new THREE.Color(0xf0e6cc)} },
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  side: THREE.DoubleSide, fog: false,
+  vertexShader: [
+    'varying float vLang;',
+    'varying vec3 vBlick;',
+    'varying vec3 vNorm;',
+    'void main(){',
+    '  vLang = clamp(-position.z / ' + KEGEL_L.toFixed(1) + ', 0.0, 1.0);',
+    '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+    '  vBlick = normalize(-mv.xyz);',
+    '  vNorm = normalize(normalMatrix * normal);',
+    '  gl_Position = projectionMatrix * mv;',
+    '}'
+  ].join('\n'),
+  fragmentShader: [
+    'uniform float uStaerke;',
+    'uniform vec3 uFarbe;',
+    'varying float vLang;',
+    'varying vec3 vBlick;',
+    'varying vec3 vNorm;',
+    'void main(){',
+    /* Schräg hindurch heißt: mehr Luft hinter dem Bildpunkt, also heller. */
+    '  float schraeg = 1.0 - abs(dot(normalize(vNorm), normalize(vBlick)));',
+    '  float rand = pow(clamp(schraeg, 0.0, 1.0), 2.2);',
+    /* Vorne schwach, damit man nicht in den Ansatz sieht; hinten
+       auslaufend, weil das Licht sich verteilt. */
+    '  float lang = smoothstep(0.02, 0.22, vLang) * (1.0 - smoothstep(0.35, 1.0, vLang));',
+    '  gl_FragColor = vec4(uFarbe * (rand * lang * uStaerke), 1.0);',
+    '}'
+  ].join('\n'),
+});
+const kegel = new THREE.Mesh(kegelGeo, kegelMat);
+kegel.frustumCulled = false;
+kegel.renderOrder = 3;
+scene.add(kegel);
+
 const LAMPENZUSTAND = { flacker: 1, naechster: 7 + Math.random()*14, dauer: 0 };
 const _lRicht = new THREE.Vector3(), _lRechts = new THREE.Vector3(), _lPos = new THREE.Vector3();
 function lampeSchritt(dt, leer){
@@ -1045,10 +1051,14 @@ function lampeSchritt(dt, leer){
   /* Dicht vor einer Fläche nimmt sie sich zurück. Volle Leistung auf eine
      Wand in sechzig Zentimetern ergibt eine weiße Scheibe und sonst
      nichts — das kann auch keine Blende mehr auffangen. */
-  const nah = clamp(SICHTWEITE/2.6, 0.30, 1);
+  const nah = clamp(SICHTWEITE/3.0, 0.22, 1);
   const k = (leer ? 0 : LAMPENZUSTAND.flacker) * nah;
-  LAMPE.intensity = 24 * k;
-  NAHLICHT.intensity = 2.3 * k;
+  LAMPE.intensity = 42 * k;
+  NAHLICHT.intensity = 1.1 * k;
+  /* Der Kegel sitzt auf der Lampe und zeigt, wohin sie zeigt. */
+  kegel.position.copy(_lPos);
+  kegel.quaternion.copy(camera.quaternion);
+  kegelMat.uniforms.uStaerke.value = 0.85 * k;
 }
 
 let sortT = 0;
