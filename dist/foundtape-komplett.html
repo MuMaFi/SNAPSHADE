@@ -3906,7 +3906,11 @@ const MAT = {
   ceil:  new THREE.MeshStandardMaterial({ map:ceilMap, color:0x8e8c84,
                                           roughness:0.88, metalness:0 }),
   base:  new THREE.MeshStandardMaterial({ color:0xd8cd8e, roughness:0.55, metalness:0.05 }),
-  hous:  new THREE.MeshStandardMaterial({ color:0xb3ad90, roughness:0.5, metalness:0.25 }),
+  /* Die Wanne innen: lackiertes Blech, matt, hell. */
+  hous:  new THREE.MeshStandardMaterial({ color:0xcfcab4, roughness:0.62, metalness:0.1 }),
+  /* Der Rahmen außen: dasselbe Blech, nur dunkler, damit die Kante gegen
+     die Deckenplatte absetzt. */
+  rahmen: new THREE.MeshStandardMaterial({ color:0x8d8877, roughness:0.55, metalness:0.2 }),
   tube:  new THREE.MeshBasicMaterial({ color:0xfff6e0, fog:true }),
   vent:  new THREE.MeshStandardMaterial({ map:fromCanvas(ventTex(),1,1), roughness:0.7, metalness:0.3 }),
   chair: new THREE.MeshStandardMaterial({ color:0x4b3c20, roughness:0.7, metalness:0.05 }),
@@ -4301,6 +4305,68 @@ wallMesh.castShadow = wallMesh.receiveShadow = quality.shadows;
 baseMesh.receiveShadow = quality.shadows;
 scene.add(wallMesh, baseMesh);
 
+/* ---------- Kantenschatten ----------
+   Das Einzige, was ein Bild wie dieses sofort flach aussehen lässt, ist
+   die fehlende Verschattung in den Kanten. In einem echten Raum kommt
+   dort, wo Wand und Boden zusammenstoßen, kaum noch Licht hin — nicht
+   weil etwas davorsteht, sondern weil die Hälfte des Himmels verdeckt
+   ist. Eine volle Berechnung dafür kostet auf dem Handy zu viel; ein
+   Streifen mit weichem Verlauf entlang jeder Wand kostet fast nichts und
+   macht denselben Unterschied: der Boden hört auf zu schweben, die Wände
+   stehen darauf. */
+const aoCv = cv(8, 64), aoX = aoCv.getContext('2d');
+{
+  const g = aoX.createLinearGradient(0, 0, 0, 64);
+  g.addColorStop(0.00, 'rgba(0,0,0,0.62)');
+  g.addColorStop(0.28, 'rgba(0,0,0,0.26)');
+  g.addColorStop(0.62, 'rgba(0,0,0,0.07)');
+  g.addColorStop(1.00, 'rgba(0,0,0,0)');
+  aoX.fillStyle = g; aoX.fillRect(0, 0, 8, 64);
+}
+const aoTex = new THREE.CanvasTexture(aoCv);
+aoTex.minFilter = aoTex.magFilter = THREE.LinearFilter;
+MAT.ao = new THREE.MeshBasicMaterial({ map:aoTex, transparent:true, depthWrite:false,
+  fog:true, polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-2 });
+
+{
+  /* Zwei Streifen je Wandstück: einer liegt auf dem Boden an der Wand,
+     einer klebt an der Wand über dem Boden. Zusammen ergeben sie die
+     Kehle, die jede Raumecke hat. */
+  const n = segs.length * 2;
+  const bodenAO = new THREE.InstancedMesh(new THREE.PlaneGeometry(CS, 0.85), MAT.ao, n);
+  const wandAO  = new THREE.InstancedMesh(new THREE.PlaneGeometry(CS, 0.70), MAT.ao, n);
+  const deckeAO = new THREE.InstancedMesh(new THREE.PlaneGeometry(CS, 0.55), MAT.ao, n);
+  const m4b = new THREE.Matrix4(), qb = new THREE.Quaternion(),
+        eb = new THREE.Euler(), vb = new THREE.Vector3(), sb = new THREE.Vector3(1,1,1);
+  let k = 0;
+  for(const sg of segs){
+    const [sx, sz, ry] = sg;
+    /* Senkrecht zur Wand: dorthin wandert der Streifen, auf beide Seiten. */
+    const nx = Math.cos(ry), nz = -Math.sin(ry);
+    for(const seite of [1, -1]){
+      // auf dem Boden
+      eb.set(-Math.PI/2, 0, ry + (seite > 0 ? 0 : Math.PI), 'XYZ');
+      qb.setFromEuler(eb);
+      vb.set(sx + nx*seite*(0.12 + 0.425), 0.016, sz + nz*seite*(0.12 + 0.425));
+      bodenAO.setMatrixAt(k, m4b.compose(vb, qb, sb));
+      // an der Wand, über dem Boden
+      eb.set(0, ry + (seite > 0 ? 0 : Math.PI), 0, 'XYZ');
+      qb.setFromEuler(eb);
+      vb.set(sx + nx*seite*0.135, 0.35, sz + nz*seite*0.135);
+      wandAO.setMatrixAt(k, m4b.compose(vb, qb, sb));
+      // an der Wand, unter der Decke — dort verläuft es andersherum
+      eb.set(Math.PI, ry + (seite > 0 ? 0 : Math.PI), 0, 'XYZ');
+      qb.setFromEuler(eb);
+      vb.set(sx + nx*seite*0.135, WH - 0.275, sz + nz*seite*0.135);
+      deckeAO.setMatrixAt(k, m4b.compose(vb, qb, sb));
+      k++;
+    }
+  }
+  bodenAO.count = wandAO.count = deckeAO.count = k;
+  bodenAO.renderOrder = wandAO.renderOrder = deckeAO.renderOrder = 2;
+  scene.add(bodenAO, wandAO, deckeAO);
+}
+
 const PW = 1.55;
 const pilMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(PW, WH, PW), MAT.wall2, Math.max(1,PILLARS.length));
 const pilBase = new THREE.InstancedMesh(new THREE.BoxGeometry(PW+0.16, 0.13, PW+0.16), MAT.base, Math.max(1,PILLARS.length));
@@ -4319,12 +4385,20 @@ scene.add(pilMesh, pilBase);
    nicht auf der Fuge. Vorher lagen alle Leuchten genau auf dem Kreuz der
    Fugen, und das sah schief aus, weil es schief war. */
 const PLATTE = CS/2;                       // Kantenlänge einer Deckenplatte
-const tubeGeo  = new THREE.PlaneGeometry(PLATTE*0.86, 0.22);
-const panelGeo = new THREE.PlaneGeometry(PLATTE*0.80, PLATTE*0.44);
-const tubeHous = new THREE.BoxGeometry(PLATTE*0.92, 0.09, 0.34);
-const panHous  = new THREE.BoxGeometry(PLATTE*0.86, 0.09, PLATTE*0.52);
+/* Eine Deckenleuchte ist kein Stab, der an der Decke klebt. Sie ist eine
+   Wanne, die statt einer Platte im Raster hängt: außen ein schmaler
+   Rahmen, innen die milchige Scheibe, und zwischen beiden ein Stück
+   Tiefe, das man an der Kante sieht. Drei Teile, die zusammen aussehen
+   wie das, was in jedem Büro und jedem Supermarkt hängt. */
+const tubeGeo  = new THREE.PlaneGeometry(PLATTE*0.70, PLATTE*0.30);   // die Scheibe
+const panelGeo = new THREE.PlaneGeometry(PLATTE*0.62, PLATTE*0.62);
+const tubeHous = new THREE.BoxGeometry(PLATTE*0.78, 0.14, PLATTE*0.38);  // die Wanne
+const panHous  = new THREE.BoxGeometry(PLATTE*0.70, 0.14, PLATTE*0.70);
+const tubeRand = new THREE.BoxGeometry(PLATTE*0.84, 0.035, PLATTE*0.44); // der Rahmen
+const panRand  = new THREE.BoxGeometry(PLATTE*0.76, 0.035, PLATTE*0.76);
 const fixtures = [];
 const housT = [], housP = [];
+const randT = [], randP = [];
 
 /* Auf dieser Etage ist der Strom weg. Es brennt nicht mehr das Licht mit
    ein paar dunklen Flecken darin, sondern umgekehrt: fast alles ist tot,
@@ -4352,12 +4426,15 @@ const imLicht = (x,z) => LICHTINSELN.some(d => (x-d.x)**2 + (z-d.z)**2 < d.r*d.r
    über einem dunklen Boden. Was leuchtet, leuchtet jetzt auch. */
 const inDark = (x,z) => !imLicht(x,z);
 
-function addFixture(geo, hg, cx, cz, rot){
+function addFixture(geo, hg, cx, cz, rot, rg){
   const m = new THREE.Mesh(geo, MAT.tube.clone());
   m.rotation.x = Math.PI/2; m.rotation.z = rot;
-  m.position.set(cx, WH-0.045, cz);
+  /* Die Scheibe sitzt ein Stück höher als der Rahmen: so sieht man an der
+     Kante, dass die Leuchte eine Tiefe hat. */
+  m.position.set(cx, WH-0.035, cz);
   scene.add(m);
   hg.push([cx, cz, rot]);
+  if(rg) rg.push([cx, cz, rot]);
   const dead = inDark(cx,cz);
   /* Die Leuchtstelle hängt gut einen Meter unter der Decke, nicht knapp
      darunter. Eine Fläche kann von einem Licht in ihrer eigenen Ebene
@@ -4375,11 +4452,12 @@ for(let y=0;y<G;y++) for(let x=0;x<G;x++){
     /* Hier liegt die Leitung noch an. Dann hängt auch in jedem Feld eine
        Röhre, und der ganze Bereich steht im Licht — von weitem sieht man
        ein leuchtendes Stück Halle und läuft darauf zu. */
-    addFixture(tubeGeo, housT, cx, cz, (x+y) % 2 ? 0 : Math.PI/2);
+    addFixture(tubeGeo, housT, cx, cz, (x+y) % 2 ? 0 : Math.PI/2, randT);
     continue;
   }
-  if(y % 3 === 1){ if(rnd() <= quality.fixtures) addFixture(tubeGeo, housT, cx, cz, 0); }
-  else if((x+y) % 5 === 0 && rnd()<0.8) addFixture(panelGeo, housP, cx, cz, rnd()<0.5?0:Math.PI/2);
+  if(y % 3 === 1){ if(rnd() <= quality.fixtures) addFixture(tubeGeo, housT, cx, cz, 0, randT); }
+  else if((x+y) % 5 === 0 && rnd()<0.8)
+    addFixture(panelGeo, housP, cx, cz, rnd()<0.5?0:Math.PI/2, randP);
 }
 function housingMesh(geo, list){
   if(!list.length) return;
@@ -4389,6 +4467,15 @@ function housingMesh(geo, list){
 }
 housingMesh(tubeHous, housT);
 housingMesh(panHous,  housP);
+/* Der Rahmen liegt bündig in der Decke, die Wanne darunter. */
+function randMesh(geo, list){
+  if(!list.length) return;
+  const im = new THREE.InstancedMesh(geo, MAT.rahmen, list.length);
+  list.forEach((h,i)=> place(im, i, h[0], WH-0.015, h[1], h[2]));
+  scene.add(im);
+}
+randMesh(tubeRand, randT);
+randMesh(panRand,  randP);
 
 for(let i=0;i<Math.round(G*G/26);i++){
   const x=1+ri(G-2), y=1+ri(G-2);
