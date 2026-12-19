@@ -1085,7 +1085,12 @@ for(const r of PLAN.RAEUME){
 }
 
 /* ---------- Leuchtdecken: die Quelle des Lichts ist die Decke selbst ---------- */
-const leuchtMat = new T.MeshBasicMaterial({ color:0x24322f });   // die Leuchtdecken sind tot
+/* Die Leuchtdecken sind tot. Vorher war das ein unbeleuchtetes Material
+   in kräftigem Graugrün — es leuchtete also doch, und zwar unabhängig
+   davon, ob Licht darauf fiel. In einer dunklen Halle war es das Hellste
+   im Bild. Jetzt ist es eine matte Fläche wie jede andere: sie zeigt, wo
+   einmal Licht war, und gibt selbst keins. */
+const leuchtMat = new T.MeshStandardMaterial({ color:0x1b2422, roughness:0.35, metalness:0.1 });
 function leuchtScheibe(cx,cz,r,y){
   const m = new T.Mesh(new T.CircleGeometry(r, 48), leuchtMat);
   m.rotation.x = Math.PI/2; m.position.set(cx, y, cz); welt.add(m);
@@ -1278,7 +1283,16 @@ const LAMPEN = [];
 function lampe(x,y,z, farbe, staerke, weite, art){
   const l = new T.PointLight(farbe, 0, weite, 1.4);
   l.position.set(x,y,z); scene.add(l);
-  const e = { licht:l, voll:staerke, art: art || 'aus',
+  /* Eine Leuchte, die man nicht sieht, ergibt keinen Sinn: dann liegt
+     Licht auf dem Boden und oben hängt nichts. Also bekommt jede ihre
+     Scheibe unter der Decke, und deren Helligkeit folgt derselben Zahl
+     wie das Licht selbst. Was leuchtet, leuchtet sichtbar. */
+  const schein = new T.Mesh(new T.PlaneGeometry(3.0, 0.9),
+    new T.MeshBasicMaterial({ color: 0x000000 }));
+  schein.rotation.x = Math.PI/2;
+  schein.position.set(x, y + 0.12, z);
+  welt.add(schein);
+  const e = { licht:l, schein, grundfarbe: new T.Color(farbe), voll:staerke, art: art || 'aus',
               ph: Math.random()*6.28, f: 1.6 + Math.random()*5.0,
               naechste: 2 + Math.random()*9, dauer: 0 };
   LAMPEN.push(e);
@@ -1304,6 +1318,9 @@ function lampenSchritt(t, dt){
       }
     }
     e.licht.intensity = e.voll * v;
+    /* Über eins hinaus bringt die Scheibe nichts mehr — sie wird einfach
+       weiß. Der Faktor sorgt dafür, dass sie an ist, wenn Licht kommt. */
+    e.schein.material.color.copy(e.grundfarbe).multiplyScalar(Math.min(1.6, v*1.5));
   }
 }
 for(const li of PLAN.LICHTER) lampe(li.x, li.y, li.z, 0xdcefff, li.staerke, li.weite, li.art);
@@ -1625,17 +1642,10 @@ const postMat = new T.ShaderMaterial({
       col = toneMapping(col);
       col += 0.018*V;
       col *= 1.0 - 0.07*V*(0.5 - 0.5*sin(uv.y*uPixel.y*3.14159));
-      col *= 1.0 - 0.018*V*lrm(vec2(floor(uv.y*uPixel.y), floor(uZeit*24.0)));
+      col *= 1.0 - 0.010*V*weich(vec2(floor(uv.y*uPixel.y)*0.37, floor(uZeit*18.0)));
       float lf = clamp(dot(col, vec3(0.299,0.587,0.114)), 0.0, 1.0);
-      /* Filmkorn in Bildschirmpunkten statt im Bildspeicher: die zweite
-         Lage saß vorher auf einem Raster von gut vier Punkten und war als
-         Klötzchenrauschen zu sehen. Die Dichte folgt dem Film — in den
-         Mitten am stärksten, in reinem Schwarz und reinem Weiß gar nicht. */
-      vec2 kp = vUv * uAus * 0.62;
-      float k = weich(kp + vec2(fract(uZeit*11.7)*521.0, fract(uZeit*9.3)*317.0)) - 0.5;
-      k += (weich(kp*2.3 + 131.0 + fract(uZeit*13.1)*211.0) - 0.5) * 0.45;
-      float dichte = 4.0*lf*(1.0-lf);
-      col += k * 0.062 * (0.10 + 0.90*dichte) * (0.8 + 0.45*V + uSpul*0.7);
+      /* Kein Korn, kein Rauschen: was hier stand, sah nach Fehler aus
+         und nicht nach Band. */
       /* Luft wird knapp: der Rand zieht sich zu und pocht */
       if(uLuft < 0.34){
         float puls = 0.5 + 0.5*sin(uZeit*(7.0 + (0.34-uLuft)*22.0));
@@ -1644,7 +1654,13 @@ const postMat = new T.ShaderMaterial({
       }
       float vig = dot(vUv-0.5, vUv-0.5);
       col *= 1.0 - vig*(0.85 + 0.60*V + 1.5*(1.0-uLuft)*(1.0-uLuft));
-      col = mix(col, vec3(lrm(uv*uPixel*0.7 + uZeit*57.3)), uSpul*0.55);
+      /* Beim Zurückspulen reißt das Bild in Streifen, statt in Punkte zu
+         zerfallen: ein Laufwerk verliert die Spur, es rauscht nicht. */
+      if(uSpul > 0.001){
+        float sb = floor(uv.y*uPixel.y/3.0);
+        vec3 streif = vec3(0.05 + 0.45*step(0.62, weich(vec2(sb*0.21, uZeit*7.0))));
+        col = mix(col, streif, uSpul*0.55);
+      }
       gl_FragColor = vec4(col, 1.0);
       #include <colorspace_fragment>
     }`,

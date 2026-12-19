@@ -911,21 +911,20 @@ const postMat = new T.ShaderMaterial({
       col = toneMapping(col);
       col += 0.018*V;
       col *= 1.0 - 0.07*V*(0.5 - 0.5*sin(uv.y*uPixel.y*3.14159));
-      col *= 1.0 - 0.018*V*lrm(vec2(floor(uv.y*uPixel.y), floor(uZeit*24.0)));
+      col *= 1.0 - 0.010*V*weich(vec2(floor(uv.y*uPixel.y)*0.37, floor(uZeit*18.0)));
       float lf = clamp(dot(col, vec3(0.299,0.587,0.114)), 0.0, 1.0);
-      /* Filmkorn in Bildschirmpunkten statt im Bildspeicher: die zweite
-         Lage saß vorher auf einem Raster von gut vier Punkten und war als
-         Klötzchenrauschen zu sehen. Die Dichte folgt dem Film — in den
-         Mitten am stärksten, in reinem Schwarz und reinem Weiß gar nicht. */
-      vec2 kp = vUv * uAus * 0.62;
-      float k = weich(kp + vec2(fract(uZeit*11.7)*521.0, fract(uZeit*9.3)*317.0)) - 0.5;
-      k += (weich(kp*2.3 + 131.0 + fract(uZeit*13.1)*211.0) - 0.5) * 0.45;
-      float dichte = 4.0*lf*(1.0-lf);
-      col += k * 0.062 * (0.10 + 0.90*dichte) * (0.8 + 0.45*V + St*1.3);
+      /* Kein Korn, kein Rauschen: was hier stand, sah nach Fehler aus
+         und nicht nach Band. */
       float vig = dot(vUv-0.5, vUv-0.5);
       col *= 1.0 - vig*(0.62 + 0.60*V + 0.9*uNah);
       /* Ihr Rundfunk frisst das Bild von den Rändern her auf */
-      col = mix(col, vec3(lrm(uv*uPixel*0.7 + uZeit*57.3)), clamp(St*St*1.15, 0.0, 1.0));
+      /* Ihr Rundfunk frisst das Bild von den Rändern her auf — in
+         Streifen, nicht in Punkten. */
+      if(St > 0.001){
+        float sb = floor(uv.y*uPixel.y/3.0);
+        vec3 streif = vec3(0.05 + 0.45*step(0.62, weich(vec2(sb*0.21, uZeit*7.0))));
+        col = mix(col, streif, clamp(St*St*1.15, 0.0, 1.0));
+      }
       col *= 1.0 - uEnde;
       gl_FragColor = vec4(col, 1.0);
       #include <colorspace_fragment>

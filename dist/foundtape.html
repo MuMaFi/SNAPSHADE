@@ -4082,7 +4082,7 @@ const CFG = {
   drainNv:    0.62,
   batteryGain: 26,
 
-  exposure:   0.86,
+  exposure:   0.72,
   lightPower: 22,
   fog:        0.030,
   vhs:        0.42,
@@ -4198,12 +4198,14 @@ function ceilTex(){
     x.fillStyle='rgba('+(150+Math.random()*60|0)+','+(146+Math.random()*55|0)+',120,.10)';
     x.fillRect(Math.random()*s,Math.random()*s,3,2);
   }
-  blobs(x,s,s,10,'rgba(120,104,52,.20)',20,90);
-  x.strokeStyle='rgba(96,90,64,.75)'; x.lineWidth=5; x.strokeRect(0,0,s,s);
+  /* Keine Kleckse mehr. Zehn davon auf einer Kachel, die sich zwanzigmal
+     wiederholt, ergeben ein Muster — und ein Muster sieht man sofort.
+     Eine Rasterdecke ist ohnehin langweilig; das ist ihre ganze Wirkung. */
+  x.strokeStyle='rgba(96,90,64,.62)'; x.lineWidth=4; x.strokeRect(0,0,s,s);
   x.beginPath(); x.moveTo(s/2,0); x.lineTo(s/2,s); x.moveTo(0,s/2); x.lineTo(s,s/2); x.stroke();
-  x.strokeStyle='rgba(232,228,204,.5)'; x.lineWidth=2;
-  x.beginPath(); x.moveTo(s/2+3,0); x.lineTo(s/2+3,s); x.moveTo(0,s/2+3); x.lineTo(s,s/2+3); x.stroke();
-  grain(x,s,s,16);
+  x.strokeStyle='rgba(236,232,210,.42)'; x.lineWidth=2;
+  x.beginPath(); x.moveTo(s/2+2.5,0); x.lineTo(s/2+2.5,s); x.moveTo(0,s/2+2.5); x.lineTo(s,s/2+2.5); x.stroke();
+  grain(x,s,s,9);
   return c;
 }
 function ventTex(){
@@ -4264,16 +4266,23 @@ const MAT = {
   wall:  new THREE.MeshStandardMaterial({ map:wallMap, roughness:0.86, metalness:0,
                                           bumpMap:wallMap, bumpScale:0.006 }),
   wall2: new THREE.MeshStandardMaterial({ map:wall2Map, roughness:0.93, metalness:0 }),
-  /* Gewischter Hartboden, kein Teppich: er wirft das Licht zurück und
-     zieht jede Leuchte als langen Streifen in die Tiefe. Auf den
-     Vorbildern macht das die halbe Stimmung aus. */
-  floor: new THREE.MeshStandardMaterial({ map:floorMap, roughness:0.42, metalness:0.04,
-                                          color:0xc3b988, bumpMap:floorMap, bumpScale:0.03 }),
-  ceil:  new THREE.MeshStandardMaterial({ map:ceilMap, roughness:0.88, metalness:0,
-                                          emissive:0x121009, emissiveMap:ceilMap }),
+  /* Teppich. Der spiegelt nichts — hier stand eine Weile ein gewischter
+     Hartboden, und jede Leuchte zog einen Streifen hinein, der in einen
+     Backrooms-Flur nicht gehört. */
+  floor: new THREE.MeshStandardMaterial({ map:floorMap, roughness:0.97, metalness:0,
+                                          color:0xc3b988, bumpMap:floorMap, bumpScale:0.035 }),
+  /* Eine Rasterdecke leuchtet nicht. Hier stand ein Eigenleuchten drin —
+     in einer hellen Etage war das ein Hauch, in einer dunklen war es das
+     Hellste im Bild, und die Decke stand da wie beleuchtet, während die
+     Leuchten tot waren. Was Licht gibt, gibt Licht; alles andere nicht. */
+  /* Rasterdecke, nicht Schnee: die Platten sind grau, nicht weiß. Mit
+     weißem Rückwurf war die Decke dicht über dem Kopf die hellste Fläche
+     im Bild, obwohl von dort nichts kam. */
+  ceil:  new THREE.MeshStandardMaterial({ map:ceilMap, color:0x8e8c84,
+                                          roughness:0.88, metalness:0 }),
   base:  new THREE.MeshStandardMaterial({ color:0xd8cd8e, roughness:0.55, metalness:0.05 }),
   hous:  new THREE.MeshStandardMaterial({ color:0xb3ad90, roughness:0.5, metalness:0.25 }),
-  tube:  new THREE.MeshBasicMaterial({ color:0xfff6e0, fog:false }),
+  tube:  new THREE.MeshBasicMaterial({ color:0xfff6e0, fog:true }),
   vent:  new THREE.MeshStandardMaterial({ map:fromCanvas(ventTex(),1,1), roughness:0.7, metalness:0.3 }),
   chair: new THREE.MeshStandardMaterial({ color:0x4b3c20, roughness:0.7, metalness:0.05 }),
   stain: new THREE.MeshStandardMaterial({ color:0x2e2612, roughness:1, metalness:0,
@@ -4288,8 +4297,7 @@ const MAT = {
   dark:  new THREE.MeshBasicMaterial({ color:0x070605, fog:false }),
   tapeBody: new THREE.MeshStandardMaterial({ color:0x1a1712, roughness:0.55, metalness:0.1 }),
   tapeLbl:  new THREE.MeshStandardMaterial({ map:fromCanvas(labelTex(),1,1), roughness:0.7, metalness:0 }),
-  batt:  new THREE.MeshStandardMaterial({ color:0x2a2a2e, roughness:0.5, metalness:0.4,
-                                          emissive:0x113311, emissiveIntensity:0.6 }),
+  batt:  new THREE.MeshStandardMaterial({ color:0x2a2a2e, roughness:0.5, metalness:0.4 }),
   door:  new THREE.MeshStandardMaterial({ color:0x6d6a5c, roughness:0.45, metalness:0.6 }),
   signOn:  new THREE.MeshBasicMaterial({ color:0x39d15a, fog:false }),
   signOff: new THREE.MeshBasicMaterial({ color:0x3a1414, fog:false }),
@@ -4680,10 +4688,16 @@ pilMesh.castShadow = pilMesh.receiveShadow = quality.shadows;
 scene.add(pilMesh, pilBase);
 
 /* ---------- Deckenleuchten, mit toten Zonen ---------- */
-const tubeGeo  = new THREE.PlaneGeometry(1.45, 0.17);
-const panelGeo = new THREE.PlaneGeometry(1.15, 0.58);
-const tubeHous = new THREE.BoxGeometry(1.6, 0.09, 0.3);
-const panHous  = new THREE.BoxGeometry(1.3, 0.09, 0.72);
+/* Eine Deckenkachel ist hier 2,10 m groß (eine Rasterzelle von 4,20 m,
+   in der Mitte geteilt). Eine Leuchte, die in eine Kachel gehört, ist
+   also knapp zwei Meter lang — und sie sitzt in der Mitte einer Platte,
+   nicht auf der Fuge. Vorher lagen alle Leuchten genau auf dem Kreuz der
+   Fugen, und das sah schief aus, weil es schief war. */
+const PLATTE = CS/2;                       // Kantenlänge einer Deckenplatte
+const tubeGeo  = new THREE.PlaneGeometry(PLATTE*0.86, 0.22);
+const panelGeo = new THREE.PlaneGeometry(PLATTE*0.80, PLATTE*0.44);
+const tubeHous = new THREE.BoxGeometry(PLATTE*0.92, 0.09, 0.34);
+const panHous  = new THREE.BoxGeometry(PLATTE*0.86, 0.09, PLATTE*0.52);
 const fixtures = [];
 const housT = [], housP = [];
 
@@ -4706,8 +4720,12 @@ const LICHTINSELN = [];
   }
 }
 const imLicht = (x,z) => LICHTINSELN.some(d => (x-d.x)**2 + (z-d.z)**2 < d.r*d.r);
-/* Außerhalb der Inseln glimmt nur noch ganz selten eine Röhre vor sich hin. */
-const inDark = (x,z) => !imLicht(x,z) && rnd() > 0.045;
+/* Außerhalb der Inseln ist der Strom weg, und zwar ganz. Vorher glomm
+   dort jede zwanzigste Röhre weiter — sie leuchtete hell, warf aber kein
+   Licht in den Raum, weil die Leuchtstellen nur den nächsten paar Röhren
+   folgen. Genau daran sieht man, dass etwas nicht stimmt: helle Lampen
+   über einem dunklen Boden. Was leuchtet, leuchtet jetzt auch. */
+const inDark = (x,z) => !imLicht(x,z);
 
 function addFixture(geo, hg, cx, cz, rot){
   const m = new THREE.Mesh(geo, MAT.tube.clone());
@@ -4716,11 +4734,18 @@ function addFixture(geo, hg, cx, cz, rot){
   scene.add(m);
   hg.push([cx, cz, rot]);
   const dead = inDark(cx,cz);
-  fixtures.push({ pos:new THREE.Vector3(cx, WH-0.30, cz), mesh:m, dead:dead,
+  /* Die Leuchtstelle hängt gut einen Meter unter der Decke, nicht knapp
+     darunter. Eine Fläche kann von einem Licht in ihrer eigenen Ebene
+     nicht beleuchtet werden: saß die Stelle dicht an der Decke, stand das
+     Licht zu ihr fast im rechten Winkel, die Decke blieb dunkel — und die
+     Wand zwei Meter weiter leuchtete. Genau dieser Bruch fiel auf. */
+  fixtures.push({ pos:new THREE.Vector3(cx, WH-1.05, cz), mesh:m, dead:dead,
                   broken: !dead && rnd()<0.12, f:2+rnd()*7, ph:rnd()*6.28, on: dead?0:1 });
 }
 for(let y=0;y<G;y++) for(let x=0;x<G;x++){
-  const cx = x*CS+CS/2, cz = y*CS+CS/2;
+  /* Mitte einer Deckenplatte, nicht Mitte der Rasterzelle: dort liegt die
+     Fuge. */
+  const cx = x*CS + PLATTE/2, cz = y*CS + PLATTE/2;
   if(imLicht(cx, cz)){
     /* Hier liegt die Leitung noch an. Dann hängt auch in jedem Feld eine
        Röhre, und der ganze Bereich steht im Licht — von weitem sieht man
@@ -4768,7 +4793,11 @@ for(let i=0;i<quality.lights;i++){
    beleuchteter Bereich am Ende der Halle noch als Licht auffällt. Zu viel
    davon und alles wird gleich hell: dann gibt es keine Dunkelheit mehr,
    auf die das Licht treffen könnte. */
-scene.add(new THREE.HemisphereLight(0x59606b, 0x1b1813, 0.11));
+/* Der untere Ton ist der Rückwurf vom Boden: in einem Raum mit Licht ist
+   eine Decke vor allem von unten beleuchtet, nicht von den Leuchten, die
+   in ihr stecken. Ohne das bleibt sie grau, während die Wände warm
+   dastehen — und das sieht man sofort. */
+scene.add(new THREE.HemisphereLight(0x59606b, 0x3c3528, 0.14));
 scene.add(new THREE.AmbientLight(0x2b2d33, 0.045));
 
 // Nachtsicht-Aufheller am Camcorder
@@ -4816,7 +4845,10 @@ function lampeSchritt(dt, leer){
     .addScaledVector(_lRicht, 0.10);
   _lPos.y -= 0.12;
   LAMPE.position.copy(_lPos);
+  /* Sie zeigt ein Stück unter die Blickrichtung. So hält man eine Kamera
+     mit Lampe — und so trifft der Kegel Boden und Wand statt Decke. */
   LAMPE.target.position.copy(_lPos).addScaledVector(_lRicht, 10);
+  LAMPE.target.position.y -= 1.5;
   LAMPE.target.updateMatrixWorld();
   NAHLICHT.position.copy(camera.position);
   /* Leerer Akku heißt: kein Licht mehr. Dann bleibt nur die Nachtsicht,
@@ -4919,9 +4951,13 @@ for(let i=0;i<dustN;i++){
   dpos[i*3+2] = (Math.random()-0.5)*30;
 }
 dustGeo.setAttribute('position', new THREE.BufferAttribute(dpos,3));
+/* Staub in der Luft. Früher waren das kräftige helle Punkte — in einer
+   hellen Etage Atmosphäre, in einer dunklen las es sich als Rauschen über
+   dem ganzen Bild. Jetzt so schwach, dass man ihn nur im Lichtkegel
+   bemerkt, und da gehört er hin. */
 const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
-  color:0xffeec4, size:0.034, sizeAttenuation:true, transparent:true,
-  opacity:0.42, depthWrite:false, fog:true }));
+  color:0xffeec4, size:0.026, sizeAttenuation:true, transparent:true,
+  opacity:0.10, depthWrite:false, fog:true }));
 dust.frustumCulled = false;
 scene.add(dust);
 
@@ -5473,31 +5509,29 @@ const postMat = new THREE.ShaderMaterial({
     '  if(uNv > 0.001){',
     '    float e = 1.0 - exp(-lum*3.6);',
     '    float g = pow(e, 0.85) * 1.04 + 0.02;',
-    '    g += (weich(vUv*uAus*0.8 + fract(uTime)*137.1)-0.5)*0.20;',
+    '    g += (weich(vUv*uAus*0.12 + fract(uTime)*37.1)-0.5)*0.10;',
     '    vec3 nv = vec3(g*0.20, g*1.06, g*0.34);',
     '    col = mix(col, nv, uNv);',
     '  }',
     '  col = mix(col, vec3(0.9,0.15,0.1)*lum*1.6, uRed);',
     '  col += 0.004*V;',
     '  col *= 1.0 - 0.07*V*(0.5-0.5*sin(uv.y*uRes.y*3.14159));',
-    '  col *= 1.0 - 0.03*V*rand(vec2(floor(uv.y*uRes.y), floor(uTime*24.0)));',
-    // Filmkorn. Zwei Lagen weiches Rauschen in Bildschirmpunkten, nicht im
-    // Bildspeicher — vorher saß eine Lage auf einem Raster von gut vier
-    // Punkten und war als Klötzchenrauschen zu sehen.
-    // Die Dichte folgt dem Film: in den Mitten am stärksten, in reinem
-    // Schwarz ist nichts belichtet und in reinem Weiß alles, beides zeigt
-    // kein Korn. Das hält nebenbei die Schatten schwarz.
-    '  float lf = clamp(dot(col, vec3(0.299,0.587,0.114)), 0.0, 1.0);',
-    '  vec2 kp = vUv * uAus * 0.62;',
-    '  float k = weich(kp + vec2(fract(uTime*11.7)*521.0, fract(uTime*9.3)*317.0)) - 0.5;',
-    '  k += (weich(kp*2.3 + 131.0 + fract(uTime*13.1)*211.0) - 0.5) * 0.45;',
-    '  float dichte = 4.0*lf*(1.0-lf);',
-    '  col += k * 0.075 * (0.10 + 0.90*dichte) * (0.85 + 0.45*V + uGlitch*0.6);',
+    '  col *= 1.0 - 0.012*V*weich(vec2(floor(uv.y*uRes.y)*0.37, floor(uTime*18.0)));',
+    // Kein Korn, kein Rauschen. Was hier stand, sah nach Fehler aus und
+    // nicht nach Band — und über einer dunklen Etage lag es wie Schmutz
+    // auf der Linse.
     '  float vig = dot(vUv-0.5, vUv-0.5);',
     '  col *= 1.0 - vig*(1.05+0.60*V);',
     '  vec4 hud = texture2D(tHud, vUv + vec2(ca,0.0));',
     '  col = mix(col, hud.rgb*(1.0-uNv*0.35), hud.a*0.95);',
-    '  col = mix(col, vec3(rand(uv*uRes*0.7+uTime*57.3)), uStatic);',
+    // Beim Zurückspulen reißt das Bild in Streifen, statt in Punkte zu
+    // zerfallen: ein Laufwerk verliert die Spur, es rauscht nicht.
+    '  if(uStatic > 0.001){',
+    '    float sb = floor(uv.y*uRes.y/3.0);',
+    '    float sv = weich(vec2(sb*0.21, uTime*7.0));',
+    '    vec3 streif = vec3(0.06 + 0.5*step(0.62, sv));',
+    '    col = mix(col, streif, uStatic);',
+    '  }',
     '  gl_FragColor = vec4(col*uFade, 1.0);',
     '}'
   ].join('\n')
@@ -6157,11 +6191,8 @@ function resumeGame(){
   tonWecken();
 }
 /* Android hängt den Tonzweig ab, sobald die App in den Hintergrund geht,
-   und weckt ihn nicht von selbst wieder auf. Ohne das hier kommt man
-   zurück in ein stummes Band. */
-function tonWecken(){
-  if(SND.ctx && SND.ctx.state === 'suspended') SND.ctx.resume();
-}
+   und weckt ihn nicht von selbst wieder auf. Darum kümmert sich
+   tonWecken(), weiter unten bei der ersten Berührung definiert. */
 function fmtTime(sec){
   const m = String(Math.floor(sec/60)).padStart(2,'0'), s = String(Math.floor(sec%60)).padStart(2,'0');
   return m + ':' + s;
@@ -6515,9 +6546,27 @@ document.querySelectorAll('.diff[data-diff]').forEach(el => {
   });
 });
 
-$('bStart').addEventListener('click', () => {
-  initAudio();                       // im Klick, sonst blockt der Browser den Ton
+/* Ton und Musik starten bei der allerersten Berührung, egal wo.
+   Ein Browser lässt vorher keinen Ton zu — das ist der früheste erlaubte
+   Augenblick. Vorher hing beides am Knopf BAND ABSPIELEN, also lief im
+   Vorspann und auf dem Titelbild nichts, und das Spiel fing still an. */
+function tonWecken(){
+  initAudio();
   if(SND.ctx && SND.ctx.state === 'suspended') SND.ctx.resume();
+}
+{
+  const erstesMal = () => {
+    tonWecken();
+    musikAn();
+    for(const art of ['pointerdown','keydown','touchstart'])
+      removeEventListener(art, erstesMal, true);
+  };
+  for(const art of ['pointerdown','keydown','touchstart'])
+    addEventListener(art, erstesMal, true);
+}
+
+$('bStart').addEventListener('click', () => {
+  tonWecken();
   musikAn();
   zeige(scDiff);
 });
