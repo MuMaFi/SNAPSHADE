@@ -7,7 +7,6 @@ das Foto und die Musik. Die fertige Datei läuft per Doppelklick, ohne Server
 und ohne Netz — praktisch zum Weitergeben.
 
     python3 tools/build-single.py            -> dist/foundtape.html
-    python3 tools/build-single.py --ohne-musik
 """
 import base64, json, re, sys, pathlib
 
@@ -24,7 +23,6 @@ def daten_uri(pfad: pathlib.Path) -> str:
     return 'data:' + typ + ';base64,' + base64.b64encode(pfad.read_bytes()).decode('ascii')
 
 def main():
-    ohne_musik = '--ohne-musik' in sys.argv
 
     html = (QUELLE / 'index.html').read_text(encoding='utf-8')
     spiel = (QUELLE / 'game.js').read_text(encoding='utf-8')
@@ -36,16 +34,8 @@ def main():
     for name in ['wall.jpg', 'wall2.jpg', 'floor.jpg', 'photo.jpg', 'monster.glb']:
         assets['assets/' + name] = daten_uri(QUELLE / 'assets' / name)
 
-    stuecke = json.loads((QUELLE / 'assets' / 'music' / 'tracks.json').read_text(encoding='utf-8'))
-    liste = [] if ohne_musik else stuecke.get('tracks', [])
-    for t in liste:
-        datei = QUELLE / 'assets' / 'music' / t['file']
-        if datei.exists():
-            assets['assets/music/' + t['file']] = daten_uri(datei)
-        else:
-            print('  fehlt, wird übersprungen:', datei.name)
-    assets['assets/music/tracks.json'] = ('data:application/json;base64,' +
-        base64.b64encode(json.dumps({'tracks': liste}).encode('utf-8')).decode('ascii'))
+    # Musik liegt nicht mehr als Datei vor: das Titelstück wird im Gerät
+    # gerechnet. Nichts einzubetten.
 
     # --- Ersetzen ---
     html = html.replace('<link rel="manifest" href="manifest.webmanifest">', '')
@@ -79,7 +69,7 @@ def main():
     ZIEL2.write_text(html, encoding='utf-8')
     mb = ZIEL.stat().st_size / 1024 / 1024
     print('geschrieben:', ZIEL.relative_to(WURZEL), 'und', ZIEL2.relative_to(WURZEL), '(%.1f MB)' % mb)
-    print('eingebettet:', len(assets), 'Dateien' + (' — ohne Musik' if ohne_musik else ''))
+    print('eingebettet:', len(assets), 'Dateien')
 
 if __name__ == '__main__':
     main()

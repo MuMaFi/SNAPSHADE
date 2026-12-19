@@ -75,13 +75,8 @@ def main():
     assets = {}
     for name in ['wall.jpg', 'wall2.jpg', 'floor.jpg', 'photo.jpg', 'monster.glb']:
         assets['assets/' + name] = uri(Q / 'assets' / name)
-    stuecke = json.loads((Q / 'assets/music/tracks.json').read_text(encoding='utf-8'))
-    liste = stuecke.get('tracks', [])
-    for t in liste:
-        d = Q / 'assets/music' / t['file']
-        if d.exists(): assets['assets/music/' + t['file']] = uri(d)
-    assets['assets/music/tracks.json'] = ('data:application/json;base64,' +
-        base64.b64encode(json.dumps({'tracks': liste}).encode()).decode())
+    # Musik liegt nicht mehr als Datei vor: das Titelstück wird im Gerät
+    # gerechnet. Nichts einzubetten.
     assets['wiese/modelle/sirene.glb'] = uri(Q / 'wiese/modelle/sirene.glb')
 
     # ---------- Bänder ----------

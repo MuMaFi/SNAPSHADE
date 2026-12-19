@@ -92,24 +92,20 @@ um eine gute Runde noch einmal zu spielen oder sie weiterzugeben.
 
 ## Musik
 
-Die Stücke liegen in `assets/music/`, die Abspielliste in
-[`assets/music/tracks.json`](assets/music/tracks.json). Ein weiteres Stück kommt so
-dazu: MP3 in den Ordner legen, eine Zeile in `tracks.json` ergänzen —
+Es liegt keine Musikdatei im Projekt. Das Titelstück entsteht im Gerät, bei jedem
+Aufruf neu: drei gegeneinander verstimmte Flächen auf einem Moll-Dreiklang, darüber
+alle paar Sekunden ein einzelner Ton aus derselben Leiter, und über allem ein
+Bandlaufen — eine langsame Schwankung in der Tonhöhe, wie sie ein Laufwerk hat,
+dessen Riemen nicht mehr frisch ist. Es geht nie zu Ende, es ist einfach da,
+solange man im Menü steht.
 
-```json
-{ "file": "meinstueck.mp3", "titel": "Mein Stück", "von": "Wer es gemacht hat" }
-```
+Vorher lag hier **Handprint** von Kane Parsons und Edo Van Breemen aus dem
+Backrooms-Soundtrack. Das war fremdes Material und hatte in einem Spiel, das man
+weitergibt, nichts zu suchen — deshalb ist es raus.
 
 Die Musik läuft **nur in den Menüs** — im Spiel bleibt es beim Brummen, beim
-Rauschen und bei dem, was in den Gängen unterwegs ist. Die Liste wird beim Start
-gemischt, zwischen den Stücken liegt Stille. Ein- und ausschalten lässt sie sich
-im Pausenbildschirm (`II` oben rechts); die Einstellung wird gemerkt.
-Für die APK und den Offline-Cache gilt: neue Dateien bitte auch in
-[`sw.js`](sw.js) in die Liste `FILES` eintragen.
-
-Enthalten ist derzeit **Handprint** von Kane Parsons und Edo Van Breemen aus dem
-Backrooms-Soundtrack. Das Stück gehört seinen Urhebern — für eine
-Veröffentlichung des Spiels bräuchte es deren Erlaubnis.
+Rauschen und bei dem, was in den Gängen unterwegs ist. Ein- und ausschalten lässt
+sie sich im Pausenbildschirm (`II` oben rechts); die Einstellung wird gemerkt.
 
 ## Einstellungen und URL-Parameter
 

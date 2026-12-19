@@ -1644,120 +1644,130 @@ function sndScream(){
   o.connect(dist); dist.connect(g); g.connect(SND.master); o.start(); o.stop(ac.currentTime+1.6);
   burst(0.8, 900, 0.18, 'bandpass');
 }
-/* ---------- Hintergrundmusik ---------- */
+/* ---------- Titelmusik ----------
+   Selbst gerechnet, keine Datei. Vorher lag hier ein Stück aus dem
+   Backrooms-Film; das war fremdes Material und hatte in einem Spiel, das
+   man weitergibt, nichts zu suchen. Jetzt entsteht die Musik im Gerät:
+   drei verstimmte Flächen auf einem Moll-Dreiklang, darüber alle paar
+   Sekunden ein einzelner Ton aus derselben Leiter, und über allem ein
+   Bandlaufen — eine langsame Schwankung in der Tonhöhe, wie sie ein
+   Laufwerk hat, dessen Riemen nicht mehr frisch ist.
+   Es ist absichtlich wenig: ein Stück, das nicht zu Ende geht, sondern
+   einfach weiter da ist, solange man im Menü steht. */
 const MUSIC = {
-  list: [], idx: 0, el: null, vol: 0, gap: 0, base: 0.40,
-  gain: null, quelle: null, alle: [],
+  vol: 0, base: 0.40, gain: null, knoten: null, naechsterTon: 0,
   on: localStorage.getItem('ft_music') !== '0'
 };
-fetch(A('assets/music/tracks.json'))
-  .then(r => r.json())
-  .then(j => {
-    MUSIC.list = (j.tracks || []).filter(t => t && t.file);
-    for(let i=MUSIC.list.length-1; i>0; i--){            // mischen
-      const k = Math.random()*(i+1)|0;
-      const tmp = MUSIC.list[i]; MUSIC.list[i] = MUSIC.list[k]; MUSIC.list[k] = tmp;
+/* a-Moll, weil die kleine Terz die halbe Arbeit macht. Die Grundfläche
+   liegt zwei Oktaven tiefer als der Ton darüber. */
+const MUSIK_GRUND = [110.00, 130.81, 164.81];                 // a, c, e
+const MUSIK_TOENE = [220.00, 261.63, 293.66, 329.63, 392.00,  // a c d e g
+                     440.00, 523.25, 587.33];
+
+function musikBauen(){
+  const ac = SND.ctx;
+  if(!ac || MUSIC.knoten) return;
+  const aus = ac.createGain(); aus.gain.value = 0;
+  aus.connect(SND.master);
+  MUSIC.gain = aus;
+
+  /* Ein Filter über allem: das Band hat oben nie viel übertragen. */
+  const deckel = ac.createBiquadFilter();
+  deckel.type = 'lowpass'; deckel.frequency.value = 1700; deckel.Q.value = 0.6;
+  deckel.connect(aus);
+
+  /* Bandlaufen: eine langsame und eine schnellere Schwankung, die auf die
+     Tonhöhe aller Stimmen geht. Ohne das klingt es nach Synthesizer,
+     mit ihm nach Aufnahme. */
+  const wow = ac.createOscillator(); wow.type = 'sine'; wow.frequency.value = 0.27;
+  const wowG = ac.createGain(); wowG.gain.value = 5.5;        // in Cent
+  wow.connect(wowG); wow.start();
+  const flattern = ac.createOscillator(); flattern.type='sine'; flattern.frequency.value = 5.9;
+  const flatG = ac.createGain(); flatG.gain.value = 1.6;
+  flattern.connect(flatG); flattern.start();
+
+  const stimmen = [];
+  MUSIK_GRUND.forEach((f, n) => {
+    /* Zwei leicht gegeneinander verstimmte Stimmen je Ton — davon kommt
+       das Schweben, das eine Fläche erst zur Fläche macht. */
+    for(const ab of [-6, 6]){
+      const o = ac.createOscillator();
+      o.type = n === 0 ? 'triangle' : 'sine';
+      o.frequency.value = f;
+      o.detune.value = ab;
+      wowG.connect(o.detune); flatG.connect(o.detune);
+      const g = ac.createGain();
+      g.gain.value = (n === 0 ? 0.16 : 0.085);
+      /* Jede Stimme atmet in ihrem eigenen Takt, keine im Gleichschritt. */
+      const atem = ac.createOscillator(); atem.type='sine';
+      atem.frequency.value = 0.035 + n*0.017 + (ab>0?0.009:0);
+      const atemG = ac.createGain(); atemG.gain.value = g.gain.value*0.55;
+      atem.connect(atemG); atemG.connect(g.gain); atem.start();
+      o.connect(g); g.connect(deckel); o.start();
+      stimmen.push(o);
     }
-  })
-  .catch(() => {});
+  });
+  MUSIC.knoten = { deckel, wow, flattern, wowG, flatG, stimmen };
+}
+
+/* Ein einzelner Ton, weich angeschlagen und lange ausklingend. */
+function musikTon(){
+  const ac = SND.ctx, K = MUSIC.knoten;
+  if(!ac || !K) return;
+  const jetzt = ac.currentTime;
+  const f = MUSIK_TOENE[Math.floor(Math.random()*MUSIK_TOENE.length)];
+  const o = ac.createOscillator();
+  o.type = Math.random() < 0.4 ? 'sine' : 'triangle';
+  o.frequency.value = f;
+  K.wowG.connect(o.detune); K.flatG.connect(o.detune);
+  const bp = ac.createBiquadFilter();
+  bp.type = 'lowpass'; bp.frequency.value = 900 + Math.random()*900; bp.Q.value = 1.1;
+  const g = ac.createGain(); g.gain.value = 0;
+  const laut = 0.055 + Math.random()*0.05;
+  g.gain.setTargetAtTime(laut, jetzt, 0.35);                  // kein Anschlag, ein Aufgehen
+  g.gain.setTargetAtTime(0.0001, jetzt + 1.6, 1.5);
+  o.connect(bp); bp.connect(g); g.connect(K.deckel);
+  o.start(jetzt); o.stop(jetzt + 7.5);
+}
 
 function musikAn(){
-  if(MUSIC.el) return;             // läuft schon, kein zweites Stück obendrauf
-  MUSIC.gap = 0;
-  musicNext();
+  if(!SND.ctx) return;
+  musikBauen();
+  MUSIC.naechsterTon = 1.5;
 }
 
-function musicNext(){
-  if(!MUSIC.list.length || !MUSIC.on) return;
-  // Erst aufräumen: sonst läuft ein vergessenes Stück unhörbar weiter mit
-  if(MUSIC.el){ try { MUSIC.el.pause(); } catch(e){} }
-  const t = MUSIC.list[MUSIC.idx % MUSIC.list.length];
-  MUSIC.idx++;
-  const a = new Audio(A('assets/music/' + t.file));
-  a.preload = 'auto';
-  const done = wartezeit => {
-    if(MUSIC.el === a){ MUSIC.el = null; MUSIC.quelle = null; }
-    MUSIC.gap = wartezeit;
-  };
-  a.addEventListener('ended', () => done(14 + Math.random()*22));   // Stille zwischen den Stücken
-  a.addEventListener('error', () => done(20));
-
-  /* Android regelt die Lautstärke am Gerät, nicht am Element: audio.volume
-     bleibt dort wirkungslos. Der Ton läuft deshalb über die Tonleitung, dort
-     lässt er sich zuverlässig ein- und ausblenden. */
-  if(SND.ctx){
-    if(!MUSIC.gain){
-      MUSIC.gain = SND.ctx.createGain();
-      MUSIC.gain.gain.value = 0;
-      MUSIC.gain.connect(SND.master);
-    }
-    try {
-      MUSIC.quelle = SND.ctx.createMediaElementSource(a);
-      MUSIC.quelle.connect(MUSIC.gain);
-    } catch(e){ MUSIC.quelle = null; }
-  }
-
-  const pr = a.play();
-  if(pr && pr.catch) pr.catch(() => done(20));
-  MUSIC.el = a;
-  MUSIC.alle.push(a);
-  if(MUSIC.alle.length > 8) MUSIC.alle.splice(0, MUSIC.alle.length - 8);
-  MUSIC.vol = 0;
-  setzeLautstaerke(0);
-}
-
-/* Lautstärke setzen — über die Tonleitung, wo vorhanden, sonst am Element. */
 function setzeLautstaerke(v){
-  if(MUSIC.gain && SND.ctx){
-    MUSIC.gain.gain.setTargetAtTime(v, SND.ctx.currentTime, 0.05);
-  }
-  if(MUSIC.el){
-    try { MUSIC.el.volume = clamp(v / Math.max(MUSIC.base, 0.001), 0, 1); } catch(e){}
-  }
+  if(MUSIC.gain && SND.ctx)
+    MUSIC.gain.gain.setTargetAtTime(v, SND.ctx.currentTime, 0.08);
 }
 
 function musicUpdate(dt, danger, ausblenden){
+  if(!SND.ctx) return;
   const aus = (!MUSIC.on || ausblenden || !SND.on);
-  if(!MUSIC.el){
-    if(aus || !MUSIC.list.length) return;
-    MUSIC.gap -= dt;
-    if(MUSIC.gap <= 0) musicNext();
-    return;
-  }
+  if(!aus && !MUSIC.knoten) musikBauen();
   const ziel = aus ? 0 : MUSIC.base * (1 + danger*0.30);
   MUSIC.vol += (ziel - MUSIC.vol) * Math.min(dt * (aus ? 3.2 : 0.55), 1);
-  if(aus && MUSIC.vol < 0.02) MUSIC.vol = 0;
+  if(aus && MUSIC.vol < 0.004) MUSIC.vol = 0;
   setzeLautstaerke(MUSIC.vol);
-  if(aus && MUSIC.vol <= 0){
-    // Nicht nur leise drehen: im Spiel soll das Stück wirklich stehen.
-    try { MUSIC.el.pause(); } catch(e){}
-    MUSIC.el = null; MUSIC.quelle = null;
-    MUSIC.gap = 1.2;
+  if(aus || MUSIC.vol < 0.02) return;
+  MUSIC.naechsterTon -= dt;
+  if(MUSIC.naechsterTon <= 0){
+    MUSIC.naechsterTon = 2.6 + Math.random()*5.5;
+    musikTon();
   }
 }
 
-/* Hart anhalten: kein Ausblenden abwarten, das Stück steht sofort. */
+/* Hart anhalten: im Spiel läuft keine Musik, und zwar sofort. */
 function musikStopp(){
-  // Alles anhalten, was je gestartet wurde - nicht nur das zuletzt gestartete
-  for(const a of MUSIC.alle){
-    try { a.pause(); a.currentTime = 0; } catch(e){}
-  }
-  MUSIC.alle.length = 0;
-  MUSIC.el = null;
-  MUSIC.quelle = null;
   MUSIC.vol = 0;
-  setzeLautstaerke(0);
-  MUSIC.gap = 1.2;
+  MUSIC.naechsterTon = 2;
+  if(MUSIC.gain && SND.ctx) MUSIC.gain.gain.setValueAtTime(0, SND.ctx.currentTime);
 }
 
 function setMusic(on){
   MUSIC.on = on;
   localStorage.setItem('ft_music', on ? '1' : '0');
-  if(on){
-    if(!MUSIC.el) MUSIC.gap = 0.4;
-  } else {
-    musicUpdate(1.0, 0, true);      // sofort ausblenden und anhalten
-  }
+  if(!on) musicUpdate(1.0, 0, true);
 }
 
 function setSound(on){
@@ -2630,5 +2640,5 @@ window.FT = {
     }
     if(best){ S.pos.x = best[0]; S.pos.z = best[1]; }
   },
-  S, IN,
+  S, IN, MUSIC, SND,
 };
