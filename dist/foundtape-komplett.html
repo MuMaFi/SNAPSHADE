@@ -3668,10 +3668,19 @@ window.FT_TITEL = {"b0": "FOUND TAPE · EBENE 0", "b1": "FOUND TAPE · EBENE 1",
 /* ============================ 1  Grundlagen ============================ */
 
 const PARAMS = new URLSearchParams(location.search);
+/* Die Zahl, die am meisten ausmacht, ist die erste. Das Bild wurde in 432
+   Zeilen gerechnet und dann auf den Schirm gezogen: daher die weichen,
+   treppigen Kanten, nach denen das Ganze aussah wie eine alte Konsole.
+   Jetzt wird in voller Höhe gerechnet und bei 'hoch' sogar darüber, was
+   beim Herunterrechnen die Kanten glättet — kostenloses Kantenglätten,
+   das jede andere Verbesserung erst sichtbar macht.
+   Dafür brennen weniger Leuchten gleichzeitig: in einem Durchgang kostet
+   jede Lichtquelle jeden Bildpunkt, und vierzehn davon bei voller
+   Auflösung wären der falsche Tausch. */
 const QUALITY = {
-  low:  { renderH:320, lights:7,  shadows:false, dust:260,  aniso:1, fixtures:0.55 },
-  mid:  { renderH:432, lights:11, shadows:false, dust:650,  aniso:4, fixtures:0.8  },
-  high: { renderH:600, lights:14, shadows:true,  dust:1200, aniso:8, fixtures:1.0  }
+  low:  { renderH:540,  ueber:1.0,  lights:5, shadows:false, schatten:0, dust:260,  aniso:4,  fixtures:0.55 },
+  mid:  { renderH:720,  ueber:1.0,  lights:6, shadows:true,  schatten:1, dust:650,  aniso:8,  fixtures:0.8  },
+  high: { renderH:1080, ueber:1.25, lights:8, shadows:true,  schatten:2, dust:1200, aniso:16, fixtures:1.0  }
 };
 const IS_TOUCH = matchMedia('(hover: none)').matches || 'ontouchstart' in window;
 
@@ -3708,7 +3717,7 @@ const CFG = {
   batteryGain: 26,
 
   exposure:   0.72,
-  lightPower: 22,
+  lightPower: 34,
   fog:        0.038,
   vhs:        0.42,
   yellow:     PARAMS.has('yellow') ? +PARAMS.get('yellow') : 1.0,   // Gelbstich, 0 = aus, 1 = voll
@@ -3779,6 +3788,48 @@ const scene = new THREE.Scene();
 const FOGCOL = 0x0a0803;      // Tiefe läuft ins Schwarz, nicht in gelben Dunst
 scene.fog = new THREE.FogExp2(FOGCOL, CFG.fog);
 scene.background = new THREE.Color(FOGCOL);
+
+/* ---------- Umgebungslicht aus einem Raum ----------
+   Das Entscheidende für Materialien. Bis hierher kam das Streulicht aus
+   einer Himmelshalbkugel: eine einzige Farbe von oben, eine von unten,
+   überall gleich. Damit sieht jede Oberfläche aus wie Papier — sie hat
+   keine Auskunft darüber, was um sie herum steht, also kann sie auch
+   nichts davon zurückwerfen, und genau dieses Zurückwerfen unterscheidet
+   eine Fläche im Rechner von einer im Raum.
+   Hier steht stattdessen ein winziger Raum als Umgebung: helle Decke mit
+   zwei Leuchtfeldern, mittlere Wände, dunkler Boden. Daraus rechnet
+   three eine Umgebungskarte, und jedes Material liest ab, was aus jeder
+   Richtung kommt. Kostet einmal beim Start und danach nichts. */
+{
+  const u = new THREE.Scene();
+  const flaeche = (b,h,t, x,y,z, farbe) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(b,h,t),
+      new THREE.MeshBasicMaterial({ color:farbe, side:THREE.BackSide }));
+    m.position.set(x,y,z); u.add(m);
+  };
+  const leuchte = (b,t, x,y,z, farbe) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(b,t),
+      new THREE.MeshBasicMaterial({ color:farbe }));
+    m.rotation.x = Math.PI/2; m.position.set(x,y,z); u.add(m);
+  };
+  /* Der Kasten ist von innen zu sehen, deshalb BackSide. Die Werte sind
+     die eines Flurs mit Rasterdecke: oben hell, unten Teppich. */
+  flaeche(12, 6, 12, 0, 0, 0, 0x14130f);
+  // Decke und Boden getrennt, damit oben und unten verschieden hell sind
+  const deckel = new THREE.Mesh(new THREE.PlaneGeometry(12,12),
+    new THREE.MeshBasicMaterial({ color:0x3a382f }));
+  deckel.rotation.x = Math.PI/2; deckel.position.y = 2.9; u.add(deckel);
+  const grund = new THREE.Mesh(new THREE.PlaneGeometry(12,12),
+    new THREE.MeshBasicMaterial({ color:0x0a0907 }));
+  grund.rotation.x = -Math.PI/2; grund.position.y = -2.9; u.add(grund);
+  leuchte(3.2, 3.2, -2.4, 2.86, -1.6, 0xb9b09a);
+  leuchte(3.2, 3.2,  2.6, 2.86,  2.2, 0xb9b09a);
+  const pm = new THREE.PMREMGenerator(renderer);
+  pm.compileEquirectangularShader();
+  scene.environment = pm.fromScene(u, 0.03).texture;
+  pm.dispose();
+  u.traverse(o => { if(o.isMesh){ o.geometry.dispose(); o.material.dispose(); } });
+}
 
 const camera = new THREE.PerspectiveCamera(74, 16/9, 0.06, 200);
 camera.rotation.order = 'YXZ';
@@ -3908,16 +3959,22 @@ const wall2Map = fromFile(A('assets/wall2.jpg'), 1.2, 1.0);
 const floorMap = BODEN.farbe;
 const stainMap = new THREE.CanvasTexture(stainAlpha());
 
+/* Wie stark ein Material die Umgebung annimmt. In einem Haus ohne Strom
+   ist das wenig: die Umgebungskarte soll Oberflächen lesbar machen, nicht
+   den Raum beleuchten. */
+const UMG = 0.30;
 const MAT = {
   /* Tapete. Rauheit und Prägung kommen aus der Aufnahme: sie glänzt
      nicht, aber streifendes Licht arbeitet das Muster heraus. */
   wall:  new THREE.MeshStandardMaterial({ map:WAND.farbe, metalness:0,
                                           normalMap:WAND.normal,
                                           normalScale:new THREE.Vector2(0.8, 0.8),
-                                          roughnessMap:WAND.rauheit, roughness:1.0 }),
+                                          roughnessMap:WAND.rauheit, roughness:1.0 ,
+                                          envMapIntensity:UMG }),
   wall2: new THREE.MeshStandardMaterial({ map:wall2Map, roughness:0.95, metalness:0,
                                           normalMap:WAND.normal,
-                                          normalScale:new THREE.Vector2(0.5, 0.5) }),
+                                          normalScale:new THREE.Vector2(0.5, 0.5),
+                                          envMapIntensity:UMG }),
   /* Teppich. Der spiegelt nichts — hier stand eine Weile ein gewischter
      Hartboden, und jede Leuchte zog einen Streifen hinein, der in einen
      Backrooms-Flur nicht gehört. */
@@ -3926,7 +3983,8 @@ const MAT = {
   floor: new THREE.MeshStandardMaterial({ map:BODEN.farbe, metalness:0,
                                           normalMap:BODEN.normal,
                                           normalScale:new THREE.Vector2(0.7, 0.7),
-                                          roughnessMap:BODEN.rauheit, roughness:1.0 }),
+                                          roughnessMap:BODEN.rauheit, roughness:1.0,
+                                          envMapIntensity:UMG*0.8 }),
   /* Eine Rasterdecke leuchtet nicht. Hier stand ein Eigenleuchten drin —
      in einer hellen Etage war das ein Hauch, in einer dunklen war es das
      Hellste im Bild, und die Decke stand da wie beleuchtet, während die
@@ -3937,7 +3995,8 @@ const MAT = {
   ceil:  new THREE.MeshStandardMaterial({ map:DECKE.farbe, color:0x8a887f, metalness:0,
                                           normalMap:DECKE.normal,
                                           normalScale:new THREE.Vector2(0.9, 0.9),
-                                          roughnessMap:DECKE.rauheit, roughness:1.0 }),
+                                          roughnessMap:DECKE.rauheit, roughness:1.0,
+                                          envMapIntensity:UMG }),
   base:  new THREE.MeshStandardMaterial({ color:0xd8cd8e, roughness:0.55, metalness:0.05 }),
   /* Die Wanne innen: lackiertes Blech, matt, hell. */
   hous:  new THREE.MeshStandardMaterial({ color:0xcfcab4, roughness:0.62, metalness:0.1 }),
@@ -4317,6 +4376,7 @@ floorM.rotation.x = -Math.PI/2; floorM.position.set(SPAN/2, 0, SPAN/2);
 floorM.receiveShadow = true; scene.add(floorM);
 
 const ceilM = new THREE.Mesh(new THREE.PlaneGeometry(SPAN,SPAN), MAT.ceil);
+ceilM.receiveShadow = quality.shadows;
 ceilM.rotation.x = Math.PI/2; ceilM.position.set(SPAN/2, WH, SPAN/2);
 scene.add(ceilM);
 
@@ -4432,8 +4492,10 @@ const tubeGeo  = new THREE.PlaneGeometry(PLATTE*0.92, PLATTE*0.92);   // die Sch
 const panelGeo = tubeGeo;
 const tubeHous = new THREE.BoxGeometry(PLATTE*0.92, 0.15, PLATTE*0.92);  // die Wanne
 const panHous  = tubeHous;
-const tubeRand = new THREE.BoxGeometry(PLATTE*0.985, 0.04, PLATTE*0.985); // der Rahmen
-const panRand  = tubeRand;
+/* Der Rahmen besteht aus vier Leisten, nicht aus einem Deckel: ein voller
+   Kasten über der Scheibe verdeckt genau das, was leuchten soll. */
+const RAHMEN_B = PLATTE*0.045;                       // Breite einer Leiste
+const randGeo = new THREE.BoxGeometry(PLATTE*0.97, 0.045, RAHMEN_B);
 const fixtures = [];
 const housT = [], housP = [];
 const randT = [], randP = [];
@@ -4467,9 +4529,12 @@ const inDark = (x,z) => !imLicht(x,z);
 function addFixture(geo, hg, cx, cz, rot, rg){
   const m = new THREE.Mesh(geo, MAT.tube.clone());
   m.rotation.x = Math.PI/2; m.rotation.z = rot;
-  /* Die Scheibe sitzt ein Stück höher als der Rahmen: so sieht man an der
-     Kante, dass die Leuchte eine Tiefe hat. */
-  m.position.set(cx, WH-0.035, cz);
+  /* Eine eingelassene Leuchte ist bündig: von unten sieht man die Scheibe
+     und einen schmalen Rahmen, sonst nichts. Die Wanne steckt über der
+     Decke. Hing sie darunter, sah die Leuchte aus wie ein Kasten, den
+     jemand angeschraubt hat — genau der Eindruck, den sie nicht machen
+     soll. */
+  m.position.set(cx, WH-0.022, cz);
   scene.add(m);
   hg.push([cx, cz, rot]);
   if(rg) rg.push([cx, cz, rot]);
@@ -4500,20 +4565,30 @@ for(let y=0;y<G;y++) for(let x=0;x<G;x++){
 function housingMesh(geo, list){
   if(!list.length) return;
   const im = new THREE.InstancedMesh(geo, MAT.hous, list.length);
-  list.forEach((h,i)=> place(im, i, h[0], WH-0.06, h[1], h[2]));
+  /* Die Wanne sitzt über der Deckenebene und ist von unten nicht zu
+     sehen — sie gibt der Leuchte nur an der Kante ihre Tiefe. */
+  list.forEach((h,i)=> place(im, i, h[0], WH+0.07, h[1], h[2]));
   scene.add(im);
 }
 housingMesh(tubeHous, housT);
 housingMesh(panHous,  housP);
-/* Der Rahmen liegt bündig in der Decke, die Wanne darunter. */
-function randMesh(geo, list){
-  if(!list.length) return;
-  const im = new THREE.InstancedMesh(geo, MAT.rahmen, list.length);
-  list.forEach((h,i)=> place(im, i, h[0], WH-0.015, h[1], h[2]));
-  scene.add(im);
+/* Vier Leisten je Leuchte, bündig in der Deckenebene. */
+{
+  const alle = randT.concat(randP);
+  if(alle.length){
+    const im = new THREE.InstancedMesh(randGeo, MAT.rahmen, alle.length*4);
+    const d = PLATTE*0.97/2 - RAHMEN_B/2;
+    let k = 0;
+    for(const h of alle){
+      for(const [ax, az, dreh] of [[0,-d,0],[0,d,0],[-d,0,Math.PI/2],[d,0,Math.PI/2]]){
+        const c = Math.cos(h[2]), si = Math.sin(h[2]);
+        place(im, k++, h[0] + ax*c - az*si, WH-0.012, h[1] + ax*si + az*c, h[2] + dreh);
+      }
+    }
+    im.count = k;
+    scene.add(im);
+  }
 }
-randMesh(tubeRand, randT);
-randMesh(panRand,  randP);
 
 for(let i=0;i<Math.round(G*G/26);i++){
   const x=1+ri(G-2), y=1+ri(G-2);
@@ -4527,9 +4602,15 @@ for(let i=0;i<Math.round(G*G/26);i++){
 const rig = [];
 for(let i=0;i<quality.lights;i++){
   const pl = new THREE.PointLight(0xffd894, 0, 0, 2);
-  if(quality.shadows && i<1){
-    pl.castShadow=true; pl.shadow.mapSize.set(512,512);
-    pl.shadow.bias=-0.005; pl.shadow.camera.near=0.4; pl.shadow.camera.far=13;
+  /* Die beiden nächsten Leuchten werfen Schatten. Das ist das, was in so
+     einer Halle am meisten fehlt: unter jeder Trennwand gehört ein
+     Schatten auf den Teppich, sonst stehen die Wände nicht, sondern
+     schweben. Eine Punktleuchte braucht dafür sechs Ansichten, deshalb
+     bleibt es bei zweien — und zwar bei denen, bei denen man steht. */
+  if(quality.shadows && i < quality.schatten){
+    pl.castShadow=true; pl.shadow.mapSize.set(768,768);
+    pl.shadow.bias=-0.004; pl.shadow.normalBias=0.03;
+    pl.shadow.camera.near=0.4; pl.shadow.camera.far=22;
   }
   scene.add(pl); rig.push(pl);
 }
@@ -5806,11 +5887,16 @@ function onMonsterSpots(){
 /* ---------- Bildschirmgröße ---------- */
 function resize(){
   const w = Math.max(320, window.innerWidth), h = Math.max(240, window.innerHeight);
-  const scale = Math.min(1, (quality.renderH*1.6) / h);
+  /* Der Nachbearbeitungsschritt läuft in voller Fenstergröße; nur das
+     Rohbild darunter darf kleiner sein. */
+  const scale = Math.min(1, (quality.renderH*1.9) / h);
   renderer.setSize(Math.round(w*scale), Math.round(h*scale), false);
   camera.aspect = w/h;
   camera.updateProjectionMatrix();
-  RT_H = quality.renderH;
+  /* Über eins heißt: größer rechnen als anzeigen und beim Lesen wieder
+     herunterrechnen. Das ist die einfachste Art Kantenglättung, die es
+     gibt, und die einzige, die hier ohne Umbau zu haben ist. */
+  RT_H = Math.min(Math.round(h * quality.ueber), Math.round(quality.renderH * quality.ueber));
   RT_W = Math.round(RT_H * (w/h));
   rt.setSize(RT_W, RT_H);
   postMat.uniforms.uRes.value.set(RT_W, RT_H);
