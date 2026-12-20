@@ -97,7 +97,7 @@ const CFG = {
   fog:        0.055,
   vhs:        0.42,
   yellow:     PARAMS.has('yellow') ? +PARAMS.get('yellow') : 1.0,   // Gelbstich, 0 = aus, 1 = voll
-  lens:       0.45   // Kruemmung der Linse; Fischauge, nicht Lupe
+  lens:       0.95   // Kruemmung der Linse; Fischauge, nicht Lupe
 };
 
 let quality = QUALITY[localStorage.getItem('ft_q') || 'mid'] || QUALITY.mid;
@@ -211,7 +211,13 @@ scene.background = new THREE.Color(FOGCOL);
   u.traverse(o => { if(o.isMesh){ o.geometry.dispose(); o.material.dispose(); } });
 }
 
-const camera = new THREE.PerspectiveCamera(74, 16/9, 0.06, 200);
+/* Das Objektiv ist ein Weitwinkel, und ein Weitwinkel kruemmt. Die
+   Linse unten im Bandlauf zieht die Mitte auseinander und staucht den
+   Rand; waere das Sichtfeld dabei so eng wie vorher, saehe man nach der
+   Kruemmung deutlich weniger als zuvor. Also faengt die Kamera weiter
+   an, und was das Fischauge am Rand wegnimmt, war vorher gar nicht da. */
+const SICHT = 86;
+const camera = new THREE.PerspectiveCamera(SICHT, 16/9, 0.06, 200);
 camera.rotation.order = 'YXZ';
 
 const ANISO = Math.min(quality.aniso, renderer.capabilities.getMaxAnisotropy());
@@ -298,6 +304,53 @@ function stainAlpha(){
     g.addColorStop(0.55,'rgba(255,255,255,0.28)');
     g.addColorStop(1,'rgba(255,255,255,0)');
     x.fillStyle=g; x.beginPath(); x.arc(px,py,r,0,7); x.fill();
+  }
+  return c;
+}
+/* Wasserlaeufer. Irgendwo oben ist etwas undicht, und was herunterlaeuft,
+   nimmt den Staub der Wand mit. Oben tritt es aus einem breiten dunklen
+   Saum aus, nach unten faechert es auf und wird blasser — daran erkennt
+   das Auge, dass die Spur von oben kommt und nicht gemalt wurde. */
+function laeuferAlpha(){
+  const w=96, h=256, c=cv(w,h), x=c.getContext('2d');
+  x.fillStyle='#000'; x.fillRect(0,0,w,h);
+  x.globalCompositeOperation='lighter';
+  x.lineCap='round';
+  const g = x.createLinearGradient(0,0,0,h);
+  g.addColorStop(0,   'rgba(255,255,255,0.60)');
+  g.addColorStop(0.45,'rgba(255,255,255,0.32)');
+  g.addColorStop(1,   'rgba(255,255,255,0)');
+  for(let i=0, n=3+Math.floor(Math.random()*4); i<n; i++){
+    let px = w*(0.25 + Math.random()*0.5);
+    x.beginPath(); x.moveTo(px, 0);
+    /* Ein Rinnsal laeuft nicht gerade: es sucht sich den Weg. */
+    for(let y=0; y<h; y+=10){ px += (Math.random()-0.5)*2.8; x.lineTo(px, y); }
+    x.strokeStyle = g; x.lineWidth = 2 + Math.random()*7; x.stroke();
+  }
+  const g2 = x.createLinearGradient(0,0,0,h*0.17);
+  g2.addColorStop(0,'rgba(255,255,255,0.40)');
+  g2.addColorStop(1,'rgba(255,255,255,0)');
+  x.fillStyle = g2; x.fillRect(0,0,w,h*0.17);
+  return c;
+}
+/* Der Saum am Wandfuss: was vom Teppich hochzieht, und was tausend
+   Schuhspitzen hinterlassen haben. Unten dicht, nach oben aus — und
+   oben unregelmaessig, denn ein Saum, der ueberall gleich hoch ist,
+   ist eine Leiste und kein Schmutz. */
+function saumAlpha(){
+  const w=256, h=64, c=cv(w,h), x=c.getContext('2d');
+  const g = x.createLinearGradient(0,h,0,0);
+  g.addColorStop(0,   'rgba(255,255,255,0.78)');
+  g.addColorStop(0.35,'rgba(255,255,255,0.30)');
+  g.addColorStop(1,   'rgba(255,255,255,0)');
+  x.fillStyle='#000'; x.fillRect(0,0,w,h);
+  x.fillStyle=g; x.fillRect(0,0,w,h);
+  x.globalCompositeOperation='destination-out';
+  for(let i=0;i<44;i++){
+    const px=Math.random()*w, r=5+Math.random()*24;
+    const gg=x.createRadialGradient(px,0,0,px,0,r);
+    gg.addColorStop(0,'rgba(0,0,0,0.95)'); gg.addColorStop(1,'rgba(0,0,0,0)');
+    x.fillStyle=gg; x.beginPath(); x.arc(px,0,r,0,7); x.fill();
   }
   return c;
 }
@@ -539,6 +592,8 @@ const HOLZ = (() => {
 const wall2Map = fromFile(A('assets/wall2.jpg'), 1.2, 1.0);
 const floorMap = BODEN.farbe;
 const stainMap = new THREE.CanvasTexture(stainAlpha());
+const laeuferMap = new THREE.CanvasTexture(laeuferAlpha());
+const saumMap = new THREE.CanvasTexture(saumAlpha());
 /* Die Faserkarte darf dichter kacheln als die Farbe: eine Normalenkarte
    hat ihr eigenes Raster, und die Unebenheit soll fein sein, nicht so
    grob wie das Tapetenmuster. */
@@ -667,6 +722,22 @@ const MAT = {
   /* Wellpappe: stumpf, warm, und überhaupt nicht glänzend. */
   pappe: new THREE.MeshStandardMaterial({ color:0x8a6f4b, roughness:0.94, metalness:0.0,
                                           envMapIntensity:UMG }),
+  /* Lackblech, rot. In so einem Haus haengt an jeder zweiten Wand
+     etwas Rotes — und in einem Flur, der sonst nur aus Gelb und Braun
+     besteht, ist das der einzige Farbton, der auffaellt. */
+  lack:  new THREE.MeshStandardMaterial({ color:0x7a2018, roughness:0.36, metalness:0.26,
+                                          envMapIntensity:UMG }),
+  /* Harter Kunststoff, vergilbt: Wasserspender, Telefon, Fernseher.
+     Weiss war das einmal. */
+  kunst: new THREE.MeshStandardMaterial({ color:0xb4aa88, roughness:0.44, metalness:0.0,
+                                          envMapIntensity:UMG*1.6 }),
+  /* Die Bildroehre. Dunkel und glatt — sie wirft das bisschen Licht
+     zurueck, das sie trifft, und daran erkennt das Auge Glas. */
+  glas:  new THREE.MeshStandardMaterial({ color:0x12141a, roughness:0.10, metalness:0.08,
+                                          envMapIntensity:UMG*4.0 }),
+  /* Papier: matt, vergilbt, und es schluckt alles. */
+  papier: new THREE.MeshStandardMaterial({ color:0xa89b80, roughness:0.96, metalness:0.0,
+                                          envMapIntensity:UMG*0.5 }),
   /* Das Loch in der Decke, aus dem es kommt. */
   loch:  new THREE.MeshBasicMaterial({ color:0x05050a, fog:true }),
   /* Wo eine Deckenplatte fehlt, sieht man in den Hohlraum darüber. Dort
@@ -682,6 +753,16 @@ const MAT = {
                                           alphaMap:stainMap, transparent:true, opacity:1.0,
                                           depthWrite:false, polygonOffset:true,
                                           polygonOffsetFactor:-2, polygonOffsetUnits:-2 }),
+  /* Was von oben herunterlaeuft, und was unten hochzieht. Beides sitzt
+     eine Spur vor der Wand, sonst streiten sich die Tiefenwerte. */
+  laeufer: new THREE.MeshStandardMaterial({ color:0x1c1810, roughness:0.90, metalness:0,
+                                          alphaMap:laeuferMap, transparent:true,
+                                          depthWrite:false, polygonOffset:true,
+                                          polygonOffsetFactor:-3, polygonOffsetUnits:-3 }),
+  saum:  new THREE.MeshStandardMaterial({ color:0x1a160e, roughness:0.92, metalness:0,
+                                          alphaMap:saumMap, transparent:true,
+                                          depthWrite:false, polygonOffset:true,
+                                          polygonOffsetFactor:-3, polygonOffsetUnits:-3 }),
   slat:  new THREE.MeshStandardMaterial({ map:fromCanvas(slatTex(),4,1), roughness:0.85, metalness:0.05 }),
   rail:  new THREE.MeshStandardMaterial({ color:0xb99a52, roughness:0.5, metalness:0.1 }),
   rad:   new THREE.MeshStandardMaterial({ color:0xc9c2a4, roughness:0.6, metalness:0.3 }),
@@ -1814,7 +1895,11 @@ scene.add(kegel);
 
 const LAMPENZUSTAND = { flacker: 1, naechster: 7 + Math.random()*14, dauer: 0 };
 const _lRicht = new THREE.Vector3(), _lRechts = new THREE.Vector3(), _lPos = new THREE.Vector3();
-function lampeSchritt(dt, leer){
+/* `voll` setzt den Nahrueckzug aus. Beim Uebergriff steht die Gestalt
+   eine Armlaenge vor der Linse — genau dann wuerde sich die Lampe auf
+   ein Viertel herunterregeln, und man saehe das, was man sehen soll,
+   als schwarzen Umriss. */
+function lampeSchritt(dt, leer, voll){
   LAMPENZUSTAND.naechster -= dt;
   LAMPENZUSTAND.t = (LAMPENZUSTAND.t || 0) + dt;
   if(LAMPENZUSTAND.dauer > 0){
@@ -1845,7 +1930,11 @@ function lampeSchritt(dt, leer){
   /* Sie zeigt ein Stück unter die Blickrichtung. So hält man eine Kamera
      mit Lampe — und so trifft der Kegel Boden und Wand statt Decke. */
   LAMPE.target.position.copy(_lPos).addScaledVector(_lRicht, 10);
-  LAMPE.target.position.y -= 1.5;
+  /* Der Versatz nach unten gilt fuer die Hand am Griff. Wer am Boden
+     liegt und hinaufsieht, haelt nichts mehr — dann zeigt sie dorthin,
+     wohin die Linse zeigt, sonst steht die Gestalt im Dunkeln und der
+     Kegel liegt auf dem Teppich daneben. */
+  LAMPE.target.position.y -= voll ? 0.35 : 1.5;
   HOF.target.position.copy(LAMPE.target.position);
   HOF.target.updateMatrixWorld();
   LAMPE.target.updateMatrixWorld();
@@ -1858,11 +1947,21 @@ function lampeSchritt(dt, leer){
   /* Dicht vor einer Fläche nimmt sie sich zurück. Volle Leistung auf eine
      Wand in sechzig Zentimetern ergibt eine weiße Scheibe und sonst
      nichts — das kann auch keine Blende mehr auffangen. */
-  const nah = clamp(SICHTWEITE/3.4, 0.14, 1);
-  const k = (leer ? 0 : LAMPENZUSTAND.flacker) * nah;
+  const nah = voll ? 1 : clamp(SICHTWEITE/3.4, 0.14, 1);
+  /* Beim Uebergriff darf sie nicht ausgerechnet jetzt aussetzen. Ein
+     Rest Zucken bleibt, aber unter drei Viertel faellt sie nicht. */
+  const fl = voll ? Math.max(LAMPENZUSTAND.flacker, 0.78) : LAMPENZUSTAND.flacker;
+  const k = (leer ? 0 : fl) * nah;
   LAMPE.intensity = 46 * k;
   HOF.intensity = 9 * k;
-  NAHLICHT.intensity = 1.1 * k;
+  /* Beim Uebergriff geht der Kegel auf: sie steht eine Armlaenge vor
+     der Linse und waere sonst zur Haelfte ausserhalb des Lichts — ein
+     dunkler Umriss vor einer hell angestrahlten Wand. Und das Nahlicht
+     zieht an, damit sie selbst leuchtet und nicht nur das, was hinter
+     ihr steht. */
+  const winkel = voll ? 0.62 : CFG.radius;
+  if(Math.abs(LAMPE.angle - winkel) > 0.001){ LAMPE.angle = winkel; LAMPE.shadow.camera.updateProjectionMatrix(); }
+  NAHLICHT.intensity = (voll ? 7.5 : 1.1) * k;
   /* Der Rückwurf. Die Beleuchtungsstärke auf der getroffenen Fläche
      fällt mit dem Quadrat der Entfernung; was sie zurückwirft, ist
      davon der Anteil, den ihre Farbe nicht schluckt — bei dieser
@@ -2175,6 +2274,214 @@ const HEIZ_GEO = (() => {
    Haus, in dem seit Jahren niemand war. */
 const PLATTE_LIEGT = new THREE.BoxGeometry(PLATTE*0.92, 0.016, PLATTE*0.92);
 
+/* ====== Noch mehr Zeug ======
+   Ein Flur, in dem immer dieselben fuenf Dinge stehen, liest sich nach
+   drei Ecken wie eine Tapete. Was hier dazukommt, ist bewusst Alltag:
+   nichts davon ist eine Sehenswuerdigkeit, aber zusammen ergibt es ein
+   Haus, in dem einmal gearbeitet wurde. */
+
+/* --- Wasserspender. Das Moebelstueck des Flurs schlechthin. --- */
+const WSP_H = 0.96;
+const WSP_FUSS = (() => {
+  const t = [[new THREE.BoxGeometry(0.330, WSP_H, 0.330), lage(0, WSP_H/2, 0)]];
+  /* Die Mulde oben, in der die Flasche sitzt. */
+  t.push([new THREE.CylinderGeometry(0.145, 0.118, 0.070, 14), lage(0, WSP_H + 0.030, 0)]);
+  /* Zwei Haehne, einer blau, einer rot — hier beide aus demselben
+     Blech, der Unterschied faellt im Dunkeln ohnehin nicht auf. */
+  for(const sx of [-0.062, 0.062]){
+    t.push([new THREE.BoxGeometry(0.044, 0.060, 0.040), lage(sx, 0.690, 0.186)]);
+    t.push([new THREE.CylinderGeometry(0.009, 0.009, 0.055, 7), lage(sx, 0.645, 0.196)]);
+  }
+  /* Die Auffangschale darunter, immer verkalkt. */
+  t.push([new THREE.BoxGeometry(0.210, 0.014, 0.080), lage(0, 0.560, 0.190)]);
+  t.push([new THREE.BoxGeometry(0.330 - 0.04, 0.030, 0.330 - 0.04), lage(0, 0.015, 0)]);
+  return verschmelze(t);
+})();
+const WSP_FLASCHE = (() => {
+  const t = [[new THREE.CylinderGeometry(0.132, 0.132, 0.330, 16), lage(0, WSP_H + 0.230, 0)]];
+  t.push([new THREE.CylinderGeometry(0.052, 0.132, 0.130, 16), lage(0, WSP_H + 0.460, 0)]);
+  t.push([new THREE.CylinderGeometry(0.044, 0.044, 0.050, 10), lage(0, WSP_H + 0.545, 0)]);
+  return verschmelze(t);
+})();
+
+/* --- Rollwagen. Zwei Boeden, vier Rollen, ein Griff. --- */
+const WAGEN_B = 0.760, WAGEN_T = 0.450;
+const WAGEN_ROHR = (() => {
+  const t = [];
+  const holm = new THREE.CylinderGeometry(0.014, 0.014, 0.880, 8);
+  for(const sx of [-WAGEN_B/2+0.03, WAGEN_B/2-0.03])
+    for(const sz of [-WAGEN_T/2+0.03, WAGEN_T/2-0.03])
+      t.push([holm, lage(sx, 0.470, sz)]);
+  /* Der Schiebegriff steht an einer Seite ueber — daran schiebt man. */
+  const quer = new THREE.CylinderGeometry(0.014, 0.014, WAGEN_B - 0.06, 8);
+  quer.rotateZ(Math.PI/2);
+  t.push([quer, lage(0, 0.910, -WAGEN_T/2 + 0.03)]);
+  /* Rollen. Zwei davon stehen schief, so wie Rollen immer stehen. */
+  const rolle = new THREE.CylinderGeometry(0.032, 0.032, 0.020, 10);
+  rolle.rotateZ(Math.PI/2);
+  let i = 0;
+  for(const sx of [-WAGEN_B/2+0.03, WAGEN_B/2-0.03])
+    for(const sz of [-WAGEN_T/2+0.03, WAGEN_T/2-0.03])
+      t.push([rolle, lage(sx, 0.032, sz, 0, (i++ % 3) * 0.7, 0)]);
+  return verschmelze(t);
+})();
+const WAGEN_BODEN = (() => {
+  const brett = new THREE.BoxGeometry(WAGEN_B, 0.016, WAGEN_T);
+  const rand  = new THREE.BoxGeometry(WAGEN_B, 0.030, 0.012);
+  const t = [];
+  for(const y of [0.300, 0.820]){
+    t.push([brett, lage(0, y, 0)]);
+    for(const sz of [-WAGEN_T/2+0.006, WAGEN_T/2-0.006]) t.push([rand, lage(0, y + 0.015, sz)]);
+  }
+  return verschmelze(t);
+})();
+
+/* --- Anlehnleiter. Sie steht nie da, wo sie gebraucht wurde. --- */
+const LEITER_H = 2.30;
+const LEITER_GEO = (() => {
+  const t = [];
+  const holm = new THREE.BoxGeometry(0.042, LEITER_H, 0.026);
+  for(const sx of [-0.190, 0.190]) t.push([holm, lage(sx, LEITER_H/2, 0)]);
+  const sprosse = new THREE.BoxGeometry(0.380, 0.020, 0.034);
+  for(let i=0;i<8;i++) t.push([sprosse, lage(0, 0.180 + i*0.280, 0)]);
+  return verschmelze(t);
+})();
+
+/* --- Feuerloescher. Haengt an der Wand, wo sonst nichts haengt. --- */
+const LOESCHER_GEO = (() => {
+  const t = [[new THREE.CylinderGeometry(0.072, 0.072, 0.390, 14), lage(0, 0.195, 0)]];
+  t.push([new THREE.CylinderGeometry(0.052, 0.072, 0.070, 14), lage(0, 0.425, 0)]);
+  t.push([new THREE.CylinderGeometry(0.018, 0.018, 0.060, 8),  lage(0, 0.482, 0)]);
+  /* Der Griff oben und das Rohr, das vorn heraussteht. */
+  t.push([new THREE.BoxGeometry(0.110, 0.016, 0.028), lage(0.030, 0.520, 0)]);
+  const schlauch = new THREE.CylinderGeometry(0.011, 0.011, 0.260, 7);
+  schlauch.rotateZ(0.85);
+  t.push([schlauch, lage(0.100, 0.330, 0.050)]);
+  /* Zwei Baender, mit denen er am Mauerwerk haengt. */
+  for(const y of [0.120, 0.300]) t.push([new THREE.BoxGeometry(0.020, 0.052, 0.170), lage(0, y, -0.062)]);
+  return verschmelze(t);
+})();
+
+/* --- Wandtelefon. Der Hoerer haengt noch, die Schnur baumelt. --- */
+const TELEFON_GEO = (() => {
+  const t = [[new THREE.BoxGeometry(0.175, 0.260, 0.085), lage(0, 0, 0)]];
+  /* Der Hoerer liegt quer in der Gabel. */
+  t.push([new THREE.BoxGeometry(0.058, 0.055, 0.052), lage(0, 0.082, 0.072)]);
+  t.push([new THREE.BoxGeometry(0.058, 0.055, 0.052), lage(0, -0.072, 0.072)]);
+  t.push([new THREE.BoxGeometry(0.044, 0.112, 0.034), lage(0, 0.005, 0.064)]);
+  /* Die Wahlscheibe, flach ins Gehaeuse gesetzt. */
+  t.push([new THREE.CylinderGeometry(0.052, 0.052, 0.010, 14), lage(0.000, -0.010, 0.046, Math.PI/2, 0, 0)]);
+  /* Und die Schnur, die niemand mehr aufgewickelt hat. */
+  const glied = new THREE.CylinderGeometry(0.007, 0.007, 0.075, 6);
+  for(let i=0;i<5;i++) t.push([glied, lage(Math.sin(i*1.7)*0.035, -0.160 - i*0.070, 0.050, 0, 0, Math.sin(i*2.1)*0.35)]);
+  return verschmelze(t);
+})();
+
+/* --- Lueftungsgitter in der Wand. --- */
+const GITTER_GEO = (() => {
+  const t = [[new THREE.BoxGeometry(0.420, 0.270, 0.016), lage(0, 0, 0)]];
+  const lamelle = new THREE.BoxGeometry(0.392, 0.026, 0.020);
+  lamelle.rotateX(-0.42);
+  for(let i=0;i<7;i++) t.push([lamelle, lage(0, -0.105 + i*0.035, 0.014)]);
+  return verschmelze(t);
+})();
+
+/* --- Roehrenfernseher. Steht auf dem Teppich, ohne Kabel. --- */
+const TV_KORPUS = (() => {
+  const t = [[new THREE.BoxGeometry(0.450, 0.370, 0.400), lage(0, 0.185, 0)]];
+  /* Die Blende rund um die Scheibe. */
+  for(const [sx, sy, bw, bh] of [[-0.205,0,0.040,0.330],[0.205,0,0.040,0.330],
+                                 [0,0.170,0.450,0.040],[0,-0.170,0.450,0.040]])
+    t.push([new THREE.BoxGeometry(bw, bh, 0.030), lage(sx, 0.185 + sy, 0.204)]);
+  /* Der Knopfstreifen rechts unten. */
+  for(let i=0;i<3;i++)
+    t.push([new THREE.CylinderGeometry(0.014, 0.014, 0.018, 8),
+            lage(0.150, 0.055 + i*0.034, 0.210, Math.PI/2, 0, 0)]);
+  return verschmelze(t);
+})();
+/* Die Scheibe sitzt vorn im Gehaeuse, also muss die Geometrie dorthin
+   verschoben werden — sie wird mit denselben Lagen gezeichnet wie der
+   Korpus und kann sich nicht selbst versetzen. */
+const TV_ROEHRE = (() => {
+  const g = new THREE.BoxGeometry(0.350, 0.270, 0.020);
+  g.translate(0, 0.185, 0.198);
+  return g;
+})();
+
+/* --- Papierstapel. Akten, die niemand mehr holt. --- */
+const PAPIER_GEO = (() => {
+  const t = [];
+  let y = 0;
+  for(let i=0;i<4;i++){
+    const h = 0.018 + (i%3)*0.012;
+    t.push([new THREE.BoxGeometry(0.230, h, 0.310), lage((i%2?1:-1)*0.012, y + h/2, (i%3-1)*0.010, 0, i*0.19, 0)]);
+    y += h + 0.002;
+  }
+  return verschmelze(t);
+})();
+
+/* --- Palette. Wo Kartons stehen, liegt auch eine Palette. --- */
+const PALETTE_GEO = (() => {
+  const t = [];
+  const klotz = new THREE.BoxGeometry(0.100, 0.075, 0.800);
+  for(const sx of [-0.350, 0, 0.350]) t.push([klotz, lage(sx, 0.037, 0)]);
+  const brett = new THREE.BoxGeometry(0.800, 0.018, 0.098);
+  for(let i=0;i<7;i++) t.push([brett, lage(0, 0.084, -0.350 + i*0.1167)]);
+  for(const sz of [-0.350, 0, 0.350]) t.push([new THREE.BoxGeometry(0.800, 0.018, 0.098), lage(0, 0.009, sz)]);
+  return verschmelze(t);
+})();
+
+/* --- Schalter und Dosen. Einzeln unscheinbar, aber sie sagen dem Auge,
+       dass die Wand eine Wand ist und keine Flaeche. --- */
+const SCHALTER_GEO = (() => {
+  return verschmelze([
+    [new THREE.BoxGeometry(0.082, 0.082, 0.012), lage(0, 0, 0)],
+    [new THREE.BoxGeometry(0.046, 0.058, 0.008), lage(0, 0, 0.009)]
+  ]);
+})();
+
+/* ====== Gegenden ======
+   Eine Etage, auf der ueberall dasselbe steht, liest sich nach drei
+   Ecken wie eine Tapete. Also bekommt sie Gegenden: ein Lager, einen
+   Burotrakt, eine Ecke, in der die Decke herunterkommt, und Strecken,
+   auf denen fast nichts steht. Die leeren Strecken sind dabei das
+   Wichtigste — sie sind der Grund, warum die vollen auffallen.
+   Die Zuordnung laeuft ueber den naechsten Mittelpunkt und nicht ueber
+   ein Raster: so haben die Gegenden krumme Grenzen, und man sieht
+   ihnen nicht an, dass sie gerechnet wurden. */
+const ZONEN = [];
+for(const art of ['lager', 'buero', 'verfall', 'leer', 'buero', 'lager', 'leer', 'verfall'])
+  ZONEN.push({ x: rnd()*SPAN, z: rnd()*SPAN, art });
+function zoneBei(x, z){
+  let art = 'leer', bd = 1e9;
+  for(const o of ZONEN){
+    const d = (o.x-x)*(o.x-x) + (o.z-z)*(o.z-z);
+    if(d < bd){ bd = d; art = o.art; }
+  }
+  return art;
+}
+/* Wie oft etwas in welcher Gegend steht. Ueber eins heisst: hier immer,
+   darunter: nur manchmal. Die Gesamtzahl bleibt gleich — was in der
+   einen Gegend abgelehnt wird, landet in der anderen. */
+const MISCHUNG = {
+  lager:   { schrank:0.35, karton:2.60, eimer:0.50, heizung:0.70, platte:0.70,
+             palette:2.60, wagen:1.70, leiter:1.40, papier:0.70, spender:0.30,
+             tv:0.30, loescher:0.80, telefon:0.30, gitter:0.80, stuhl:0.30, tisch:0.25 },
+  buero:   { schrank:2.30, karton:0.55, eimer:1.70, heizung:1.30, platte:0.50,
+             palette:0.10, wagen:0.60, leiter:0.25, papier:2.00, spender:1.90,
+             tv:1.30, loescher:1.20, telefon:1.90, gitter:1.10, stuhl:2.40, tisch:2.10 },
+  verfall: { schrank:0.70, karton:0.50, eimer:0.80, heizung:0.90, platte:2.80,
+             palette:0.30, wagen:0.35, leiter:0.90, papier:1.30, spender:0.40,
+             tv:0.70, loescher:0.60, telefon:0.50, gitter:1.30, stuhl:0.80, tisch:0.60 },
+  leer:    { schrank:0.25, karton:0.20, eimer:0.40, heizung:0.80, platte:0.45,
+             palette:0.10, wagen:0.20, leiter:0.20, papier:0.25, spender:0.30,
+             tv:0.15, loescher:0.70, telefon:0.40, gitter:0.90, stuhl:0.30, tisch:0.25 }
+};
+function zonePasst(x, z, art){
+  const g = MISCHUNG[zoneBei(x, z)][art];
+  return g >= 1 || rnd() < g;
+}
+
 const props = new THREE.Group(); scene.add(props);
 /* Die Lagen der Möbel werden gesammelt und am Ende als Kopien einer
    Vorlage gezeichnet — ein Zeichenbefehl für alle Stühle statt einer je
@@ -2183,8 +2490,9 @@ const STUHL_LAGEN = [], TISCH_LAGEN = [];
 function stuhlSetzen(x,y,z, ry, rx, rz){ STUHL_LAGEN.push(lage(x,y,z, rx,ry,rz)); }
 function tischSetzen(x,y,z, ry, rx, rz){ TISCH_LAGEN.push(lage(x,y,z, rx,ry,rz)); }
 for(let i=0;i<G*G;i++){
-  if(blocked[i] || rnd() > 0.09*quality.anzahl) continue;
+  if(blocked[i] || rnd() > 0.115*quality.anzahl) continue;
   const cx=(i%G)*CS+CS/2, cz=((i/G)|0)*CS+CS/2;
+  if(!zonePasst(cx, cz, 'stuhl')) continue;
   const ox=(rnd()-0.5)*2.2, oz=(rnd()-0.5)*2.2;
   const k = rnd(), dreh = rnd()*6.28;
   if(k<0.20){
@@ -2247,6 +2555,44 @@ for(let i=0;i<Math.round(G*G/3.2*quality.anzahl);i++){   // mehr Spuren: man sie
   st.position.set(rnd()*SPAN, 0.012, rnd()*SPAN);
   props.add(st);
 }
+/* ---------- Was an den Waenden herunter- und hochlaeuft ----------
+   Eine Tapete, die ueberall gleich sauber ist, liest sich als Flaeche.
+   Erst die Spuren machen daraus eine Wand, an der zwanzig Jahre lang
+   etwas passiert ist. Beide Sorten werden verschmolzen: zweihundert
+   einzelne Rechtecke waeren zweihundert Zeichenbefehle. */
+{
+  const laeuferT = [], saumT = [];
+  for(let i=0, n=Math.round(46*quality.anzahl); i<n; i++){
+    const w = pick(segs);
+    const hoch = 1.05 + rnd()*1.95;
+    const seite = rnd()<0.5 ? 0.145 : -0.145;
+    const quer = (w[2] === 0);
+    laeuferT.push([new THREE.PlaneGeometry(0.22 + rnd()*0.72, hoch),
+      lage(w[0] + (quer ? (rnd()-0.5)*CS*0.75 : seite),
+           WH - hoch/2 - rnd()*0.14,
+           w[1] + (quer ? seite : (rnd()-0.5)*CS*0.75),
+           0, w[2] + (seite<0 ? Math.PI : 0), 0)]);
+  }
+  for(let i=0, n=Math.round(78*quality.anzahl); i<n; i++){
+    const w = pick(segs);
+    const hoch = 0.28 + rnd()*0.46;
+    const seite = rnd()<0.5 ? 0.145 : -0.145;
+    const quer = (w[2] === 0);
+    saumT.push([new THREE.PlaneGeometry(1.3 + rnd()*2.5, hoch),
+      lage(w[0] + (quer ? (rnd()-0.5)*CS*0.5 : seite),
+           0.135 + hoch/2,
+           w[1] + (quer ? seite : (rnd()-0.5)*CS*0.5),
+           0, w[2] + (seite<0 ? Math.PI : 0), 0)]);
+  }
+  for(const [teile, mat, name] of [[laeuferT, MAT.laeufer, 'laeufer'],
+                                   [saumT,    MAT.saum,    'saum']]){
+    if(!teile.length) continue;
+    const m = new THREE.Mesh(verschmelze(teile), mat);
+    m.name = name; m.renderOrder = 1;
+    props.add(m);
+  }
+}
+
 for(let i=0, zFlecken=Math.round(95*quality.anzahl); i<zFlecken; i++){
   const s = pick(segs);
   const st=new THREE.Mesh(new THREE.PlaneGeometry(0.7+rnd()*1.6, 0.5+rnd()*1.5), MAT.stain);
@@ -2266,7 +2612,10 @@ for(let i=0, zFlecken=Math.round(95*quality.anzahl); i<zFlecken; i++){
    geprüft — sonst steht die Hälfte der Schränke außerhalb des Hauses. */
 {
   const SCHRANK_LAGEN = [], LADE_LAGEN = [], KARTON_LAGEN = [],
-        EIMER_LAGEN = [], HEIZ_LAGEN = [], PLIEGT_LAGEN = [];
+        EIMER_LAGEN = [], HEIZ_LAGEN = [], PLIEGT_LAGEN = [],
+        WSP_LAGEN = [], WAGEN_LAGEN = [], LEITER_LAGEN = [], LOESCH_LAGEN = [],
+        TEL_LAGEN = [], GITTER_LAGEN = [], TV_LAGEN = [], PAPIER_LAGEN = [],
+        PALETTE_LAGEN = [], SCHALT_LAGEN = [];
 
   /* Gibt Lage und Drehung für etwas, das an Wandstück w steht: quer zur
      Wandebene um 'ab' versetzt, die Vorderseite vom Mauerwerk weg. */
@@ -2280,10 +2629,10 @@ for(let i=0, zFlecken=Math.round(95*quality.anzahl); i<zFlecken; i++){
   }
 
   /* --- Aktenschränke --- */
-  for(let n=0, ziel=Math.round(14*quality.anzahl), v=0; n<ziel && v<500; v++){
+  for(let n=0, ziel=Math.round(14*quality.anzahl), v=0; n<ziel && v<900; v++){
     const w = pick(segs);
     const o = anDerWand(w, 0.12 + SCHRANK_T/2 + 0.012, (rnd()-0.5)*CS*0.45);
-    if(!o) continue;
+    if(!o || !zonePasst(o.x, o.z, 'schrank')) continue;
     /* Keiner steht ganz gerade an der Wand — einer steht immer schief. */
     const ry = o.ry + (rnd()-0.5)*0.10;
     SCHRANK_LAGEN.push(lage(o.x, 0, o.z, 0, ry, 0));
@@ -2301,7 +2650,7 @@ for(let i=0, zFlecken=Math.round(95*quality.anzahl); i<zFlecken; i++){
   }
 
   /* --- Umzugskartons, meist zu zweit oder zu dritt gestapelt --- */
-  for(let n=0, ziel=Math.round(22*quality.anzahl), v=0; n<ziel && v<600; v++){
+  for(let n=0, ziel=Math.round(26*quality.anzahl), v=0; n<ziel && v<1200; v++){
     const anWand = rnd() < 0.6;
     let x, z;
     if(anWand){
@@ -2314,6 +2663,7 @@ for(let i=0, zFlecken=Math.round(95*quality.anzahl); i<zFlecken; i++){
       z = ((c/G)|0)*CS + CS/2 + (rnd()-0.5)*2.0;
       if(!zelleFrei(x, z)) continue;
     }
+    if(!zonePasst(x, z, 'karton')) continue;
     const hoch = 1 + ri(3);
     const dreh = rnd()*6.28;
     for(let g=0; g<hoch; g++)
@@ -2324,9 +2674,9 @@ for(let i=0, zFlecken=Math.round(95*quality.anzahl); i<zFlecken; i++){
   }
 
   /* --- Mülleimer --- */
-  for(let n=0, ziel=Math.round(12*quality.anzahl), v=0; n<ziel && v<400; v++){
+  for(let n=0, ziel=Math.round(12*quality.anzahl), v=0; n<ziel && v<800; v++){
     const o = anDerWand(pick(segs), 0.12 + 0.22, (rnd()-0.5)*CS*0.6);
-    if(!o) continue;
+    if(!o || !zonePasst(o.x, o.z, 'eimer')) continue;
     if(rnd() < 0.30){
       /* Umgekippt: er liegt auf der Seite, der Rand auf dem Teppich. */
       EIMER_LAGEN.push(lage(o.x, 0.178, o.z, 0, rnd()*6.28, Math.PI/2));
@@ -2340,25 +2690,137 @@ for(let i=0, zFlecken=Math.round(95*quality.anzahl); i<zFlecken; i++){
 
   /* --- Heizkörper. Sie hängen an der Wand und brauchen keinen eigenen
          Klotz: das Mauerwerk steht dem Spieler ohnehin im Weg. --- */
-  for(let n=0, ziel=Math.round(16*quality.anzahl), v=0; n<ziel && v<400; v++){
+  for(let n=0, ziel=Math.round(16*quality.anzahl), v=0; n<ziel && v<800; v++){
     const o = anDerWand(pick(segs), 0.12 + 0.045, (rnd()-0.5)*CS*0.25);
-    if(!o) continue;
+    if(!o || !zonePasst(o.x, o.z, 'heizung')) continue;
     HEIZ_LAGEN.push(lage(o.x, 0.300 + rnd()*0.06, o.z, 0, o.ry, 0));
     n++;
   }
 
   /* --- Die Platten, die oben fehlen, liegen hier unten --- */
-  for(let n=0, ziel=Math.round(30*quality.anzahl), v=0; n<ziel && v<400; v++){
+  for(let n=0, ziel=Math.round(30*quality.anzahl), v=0; n<ziel && v<900; v++){
     const c = pick(FREE);
     const x = (c%G)*CS + CS/2 + (rnd()-0.5)*2.8;
     const z = ((c/G)|0)*CS + CS/2 + (rnd()-0.5)*2.8;
-    if(!zelleFrei(x, z)) continue;
+    if(!zelleFrei(x, z) || !zonePasst(x, z, 'platte')) continue;
     /* Eine Platte, die zwei Meter tief gefallen ist, liegt nicht flach —
        sie liegt schief, oft an etwas angelehnt, und manchmal ist sie
        durchgebrochen. */
     const m = lage(x, 0.010 + rnd()*0.012, z, (rnd()-0.5)*0.18, rnd()*6.28, (rnd()-0.5)*0.18);
     if(rnd() < 0.35) m.scale(new THREE.Vector3(1, 1, 0.40 + rnd()*0.3));
     PLIEGT_LAGEN.push(m);
+    n++;
+  }
+
+  /* --- Wasserspender. Das Moebelstueck des Flurs schlechthin. --- */
+  for(let n=0, ziel=Math.round(8*quality.anzahl), v=0; n<ziel && v<700; v++){
+    const o = anDerWand(pick(segs), 0.12 + 0.19, (rnd()-0.5)*CS*0.5);
+    if(!o || !zonePasst(o.x, o.z, 'spender')) continue;
+    WSP_LAGEN.push(lage(o.x, 0, o.z, 0, o.ry + (rnd()-0.5)*0.14, 0));
+    SOLIDS.push([o.x, o.z, 0.22, 0.22]);
+    n++;
+  }
+
+  /* --- Rollwagen. Einer steht quer im Gang, wo er niemanden mehr
+         stoert. --- */
+  for(let n=0, ziel=Math.round(10*quality.anzahl), v=0; n<ziel && v<700; v++){
+    const c = pick(FREE);
+    const x = (c%G)*CS + CS/2 + (rnd()-0.5)*2.4;
+    const z = ((c/G)|0)*CS + CS/2 + (rnd()-0.5)*2.4;
+    if(!zelleFrei(x, z) || !zonePasst(x, z, 'wagen')) continue;
+    WAGEN_LAGEN.push(lage(x, 0, z, 0, rnd()*6.28, 0));
+    SOLIDS.push([x, z, 0.42, 0.42]);
+    n++;
+  }
+
+  /* --- Leitern, an die Wand gelehnt. Jemand wollte an die Decke und
+         ist nicht fertig geworden. --- */
+  for(let n=0, ziel=Math.round(7*quality.anzahl), v=0; n<ziel && v<700; v++){
+    const o = anDerWand(pick(segs), 0.12 + 0.30, (rnd()-0.5)*CS*0.6);
+    if(!o || !zonePasst(o.x, o.z, 'leiter')) continue;
+    /* Nach hinten gekippt, also gegen das Mauerwerk. In der Ordnung
+       ZYX wirkt die Neigung vor dem Gieren — sie kippt deshalb immer
+       zur eigenen Rueckseite, ganz gleich, an welcher Wand sie steht. */
+    LEITER_LAGEN.push(lage(o.x, 0, o.z, 0.21 + rnd()*0.05, o.ry + (rnd()-0.5)*0.22, 0));
+    SOLIDS.push([o.x, o.z, 0.26, 0.26]);
+    n++;
+  }
+
+  /* --- Feuerloescher. Das einzige Rote im ganzen Haus. --- */
+  for(let n=0, ziel=Math.round(13*quality.anzahl), v=0; n<ziel && v<800; v++){
+    const o = anDerWand(pick(segs), 0.12 + 0.075, (rnd()-0.5)*CS*0.7);
+    if(!o || !zonePasst(o.x, o.z, 'loescher')) continue;
+    LOESCH_LAGEN.push(lage(o.x, 0.80 + rnd()*0.12, o.z, 0, o.ry, 0));
+    n++;
+  }
+
+  /* --- Wandtelefone. Der Hoerer haengt noch in der Gabel. --- */
+  for(let n=0, ziel=Math.round(8*quality.anzahl), v=0; n<ziel && v<800; v++){
+    const o = anDerWand(pick(segs), 0.12 + 0.045, (rnd()-0.5)*CS*0.7);
+    if(!o || !zonePasst(o.x, o.z, 'telefon')) continue;
+    TEL_LAGEN.push(lage(o.x, 1.34 + rnd()*0.10, o.z, 0, o.ry, 0));
+    n++;
+  }
+
+  /* --- Lueftungsgitter, hoch oben in der Wand. --- */
+  for(let n=0, ziel=Math.round(15*quality.anzahl), v=0; n<ziel && v<800; v++){
+    const o = anDerWand(pick(segs), 0.12 + 0.010, (rnd()-0.5)*CS*0.7);
+    if(!o || !zonePasst(o.x, o.z, 'gitter')) continue;
+    GITTER_LAGEN.push(lage(o.x, 2.42 + rnd()*0.26, o.z, 0, o.ry, 0));
+    n++;
+  }
+
+  /* --- Schalter und Dosen. Einzeln unscheinbar, aber sie sagen dem
+         Auge, dass die Wand eine Wand ist und keine Flaeche. --- */
+  for(let n=0, ziel=Math.round(34*quality.anzahl), v=0; n<ziel && v<900; v++){
+    const o = anDerWand(pick(segs), 0.12 + 0.007, (rnd()-0.5)*CS*0.8);
+    if(!o) continue;
+    SCHALT_LAGEN.push(lage(o.x, rnd() < 0.45 ? 0.32 : 1.16, o.z, 0, o.ry, 0));
+    n++;
+  }
+
+  /* --- Roehrenfernseher. Steht da, ohne Kabel, ohne Grund. --- */
+  for(let n=0, ziel=Math.round(7*quality.anzahl), v=0; n<ziel && v<700; v++){
+    const amBoden = rnd() < 0.7;
+    let x, z;
+    if(amBoden){
+      const c = pick(FREE);
+      x = (c%G)*CS + CS/2 + (rnd()-0.5)*2.4;
+      z = ((c/G)|0)*CS + CS/2 + (rnd()-0.5)*2.4;
+      if(!zelleFrei(x, z)) continue;
+    } else {
+      const o = anDerWand(pick(segs), 0.12 + 0.24, (rnd()-0.5)*CS*0.5);
+      if(!o) continue;
+      x = o.x; z = o.z;
+    }
+    if(!zonePasst(x, z, 'tv')) continue;
+    TV_LAGEN.push(lage(x, 0, z, 0, rnd()*6.28, 0));
+    SOLIDS.push([x, z, 0.26, 0.26]);
+    n++;
+  }
+
+  /* --- Papierstapel. Akten, die niemand mehr holt. Sie liegen flach
+         genug, um kein Hindernis zu sein. --- */
+  for(let n=0, ziel=Math.round(28*quality.anzahl), v=0; n<ziel && v<900; v++){
+    const c = pick(FREE);
+    const x = (c%G)*CS + CS/2 + (rnd()-0.5)*3.0;
+    const z = ((c/G)|0)*CS + CS/2 + (rnd()-0.5)*3.0;
+    if(!zelleFrei(x, z) || !zonePasst(x, z, 'papier')) continue;
+    PAPIER_LAGEN.push(lage(x, 0.004, z, 0, rnd()*6.28, 0));
+    n++;
+  }
+
+  /* --- Paletten, einzeln oder zu zweit uebereinander. --- */
+  for(let n=0, ziel=Math.round(14*quality.anzahl), v=0; n<ziel && v<800; v++){
+    const c = pick(FREE);
+    const x = (c%G)*CS + CS/2 + (rnd()-0.5)*2.4;
+    const z = ((c/G)|0)*CS + CS/2 + (rnd()-0.5)*2.4;
+    if(!zelleFrei(x, z) || !zonePasst(x, z, 'palette')) continue;
+    const dreh = rnd()*6.28, hoch = rnd() < 0.42 ? 2 + ri(2) : 1;
+    for(let g=0; g<hoch; g++)
+      PALETTE_LAGEN.push(lage(x + (rnd()-0.5)*0.05, g*0.102, z + (rnd()-0.5)*0.05,
+                              0, dreh + (rnd()-0.5)*0.14, 0));
+    if(hoch > 1) SOLIDS.push([x, z, 0.44, 0.44]);
     n++;
   }
 
@@ -2369,6 +2831,13 @@ for(let i=0, zFlecken=Math.round(95*quality.anzahl); i<zFlecken; i++){
   const MAT_BLECH = tonMaterial(MAT.blech, 0.42);
   const MAT_PAPPE = tonMaterial(MAT.pappe, 0.42);
   const MAT_DPLAT = tonMaterial(MAT.ceil,  0.42);
+  const MAT_LACK  = tonMaterial(MAT.lack,  0.42);
+  const MAT_KUNST = tonMaterial(MAT.kunst, 0.42);
+  const MAT_GLAS  = tonMaterial(MAT.glas,  0.42);
+  const MAT_PAPIER= tonMaterial(MAT.papier,0.42);
+  const MAT_HOLZ  = tonMaterial(MAT.platte,0.42);
+  const MAT_ROHR  = tonMaterial(MAT.rohr,  0.42);
+  const MAT_PLUG  = tonMaterial(MAT.plug,  0.42);
   const f = new THREE.Color();
   const ton = (spanne) => {
     const b = 1 + (rnd()-0.5)*2*spanne;
@@ -2380,7 +2849,20 @@ for(let i=0, zFlecken=Math.round(95*quality.anzahl); i<zFlecken; i++){
         [KARTON_GEO,   MAT_PAPPE, KARTON_LAGEN,  true,  'karton',  0.15],
         [EIMER_GEO,    MAT_BLECH, EIMER_LAGEN,   true,  'eimer',   0.17],
         [HEIZ_GEO,     MAT_BLECH, HEIZ_LAGEN,    true,  'heizung', 0.10],
-        [PLATTE_LIEGT, MAT_DPLAT, PLIEGT_LAGEN,  false, 'platte',  0.10]]){
+        [PLATTE_LIEGT, MAT_DPLAT, PLIEGT_LAGEN,  false, 'platte',  0.10],
+        [WSP_FUSS,     MAT_BLECH, WSP_LAGEN,     true,  'spender', 0.13],
+        [WSP_FLASCHE,  MAT_KUNST, WSP_LAGEN,     true,  'flasche', 0.10],
+        [WAGEN_ROHR,   MAT_ROHR,  WAGEN_LAGEN,   true,  'wagen',   0.14],
+        [WAGEN_BODEN,  MAT_BLECH, WAGEN_LAGEN,   true,  'wagenbr', 0.14],
+        [LEITER_GEO,   MAT_HOLZ,  LEITER_LAGEN,  true,  'leiter',  0.16],
+        [LOESCHER_GEO, MAT_LACK,  LOESCH_LAGEN,  true,  'loescher',0.14],
+        [TELEFON_GEO,  MAT_KUNST, TEL_LAGEN,     true,  'telefon', 0.12],
+        [GITTER_GEO,   MAT_BLECH, GITTER_LAGEN,  false, 'gitter',  0.12],
+        [TV_KORPUS,    MAT_KUNST, TV_LAGEN,      true,  'tv',      0.14],
+        [TV_ROEHRE,    MAT_GLAS,  TV_LAGEN,      false, 'roehre',  0.06],
+        [PAPIER_GEO,   MAT_PAPIER,PAPIER_LAGEN,  false, 'papier',  0.16],
+        [PALETTE_GEO,  MAT_HOLZ,  PALETTE_LAGEN, true,  'palette', 0.18],
+        [SCHALTER_GEO, MAT_PLUG,  SCHALT_LAGEN,  false, 'schalter',0.10]]){
     if(!lagen.length) continue;
     const m = new THREE.Mesh(verschmelze(lagen.map(l => [geo, l, ton(spanne)])), mat);
     m.name = name;
@@ -2390,7 +2872,11 @@ for(let i=0, zFlecken=Math.round(95*quality.anzahl); i<zFlecken; i++){
   }
   /* Für die Prüfung: wie viel von was steht da eigentlich? */
   var NEUE_SACHEN = { schrank:SCHRANK_LAGEN, lade:LADE_LAGEN, karton:KARTON_LAGEN,
-                      eimer:EIMER_LAGEN, heizung:HEIZ_LAGEN, platte:PLIEGT_LAGEN };
+                      eimer:EIMER_LAGEN, heizung:HEIZ_LAGEN, platte:PLIEGT_LAGEN,
+                      spender:WSP_LAGEN, wagen:WAGEN_LAGEN, leiter:LEITER_LAGEN,
+                      loescher:LOESCH_LAGEN, telefon:TEL_LAGEN, gitter:GITTER_LAGEN,
+                      tv:TV_LAGEN, papier:PAPIER_LAGEN, palette:PALETTE_LAGEN,
+                      schalter:SCHALT_LAGEN };
 }
 
 
@@ -3335,7 +3821,7 @@ const bandMat = new THREE.ShaderMaterial({
        draengt sich dort mehr Bild zusammen und gerade Kanten biegen
        sich zur Mitte. Der Nenner ist nur der Massstab — er haelt das
        Bildfeld gleich gross, waehrend der Zaehler es kruemmt. */
-    '  vec2 uv = 0.5 + cc*(1.0 + uLens*r2)/(1.0 + uLens*0.30);',
+    '  vec2 uv = 0.5 + cc*(1.0 + uLens*r2)/(1.0 + uLens*0.42);',
     '  uv = clamp(uv, 0.002, 0.998);',
     /* Farbquerfehler der Linse: Rot und Blau werden um ein Haar
        unterschiedlich stark vergroessert, also faellt der Saum nach
@@ -4299,22 +4785,67 @@ function jumpscareTon(){
   tief.start(); tief.stop(ac.currentTime + 1.8);
 }
 
+/* Der Arm trifft: kurz, trocken, nah am Mikrofon. Kein Nachhall —
+   in einem ausgelegten Flur gibt es keinen. */
+function schlagTon(){
+  const ac = SND.ctx;
+  if(!ac || !SND.on) return;
+  burst(0.085, 2400, 0.50, 'bandpass');
+  const o = ac.createOscillator(); o.type = 'triangle';
+  o.frequency.setValueAtTime(210, ac.currentTime);
+  o.frequency.exponentialRampToValueAtTime(48, ac.currentTime + 0.22);
+  const g = ac.createGain(); g.gain.value = 0;
+  g.gain.setTargetAtTime(0.42, ac.currentTime, 0.004);
+  g.gain.setTargetAtTime(0.0, ac.currentTime + 0.07, 0.10);
+  o.connect(g); g.connect(SND.master);
+  o.start(); o.stop(ac.currentTime + 0.6);
+}
+
+/* Der Aufprall auf dem Teppich: viel Tiefe, wenig Biss, und das
+   Mikrofon im Gehaeuse schlaegt mit an. */
+function aufprallTon(){
+  const ac = SND.ctx;
+  if(!ac || !SND.on) return;
+  burst(0.26, 170, 0.42);
+  const o = ac.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(66, ac.currentTime);
+  o.frequency.exponentialRampToValueAtTime(21, ac.currentTime + 0.5);
+  const g = ac.createGain(); g.gain.value = 0;
+  g.gain.setTargetAtTime(0.48, ac.currentTime, 0.006);
+  g.gain.setTargetAtTime(0.0, ac.currentTime + 0.13, 0.17);
+  o.connect(g); g.connect(SND.master);
+  o.start(); o.stop(ac.currentTime + 1.0);
+}
+
 function die(){
   if(S.phase !== 'play') return;
-  S.phase = 'dead'; S.endT = 0;
+  S.phase = 'dead'; S.endT = 0; S.todTon = 0;
   // Der Blick springt sofort auf sie - kein Nachziehen, kein Suchen
   const dx = MON.pos.x - S.pos.x, dz = MON.pos.z - S.pos.z;
   S.yaw = S.yawT = Math.atan2(-dx, -dz);
   S.pitch = S.pitchT = 0.12;
   musikStopp();
+  /* Was gerade eingeblendet war, hat hier nichts mehr zu suchen. */
+  toastT = 0; toastEl.classList.remove('on');
+  /* Und sie wirft jetzt keinen Schatten mehr. Eine Gestalt, die dicht
+     vor einer Lampe steht, die fast in der Linse sitzt, verschattet in
+     der groben Schattenkarte vor allem sich selbst — man saehe eine
+     schwarze Flaeche, wo das Gesicht sein sollte. */
+  MON.group.traverse(o => { if(o.isMesh) o.castShadow = false; });
   jumpscareTon();
-  if(navigator.vibrate) navigator.vibrate([0,90,40,180,60,320]);
+  /* Das Muster folgt der Folge: Satz, Schlag, Sturz, und was sich
+     danach herunterbeugt. */
+  if(navigator.vibrate) navigator.vibrate([0,70, 50,170, 620,260, 480,90]);
   if(SND.ctx && SND.on){
+    /* Die Folge laeuft gut vier Sekunden — das Rauschen und der
+       Grundton muessen so lange tragen, sonst steht man ab Sekunde
+       zwei in der Stille und es wirkt, als sei schon Schluss. */
     SND.hiss.gain.setTargetAtTime(0.34, SND.ctx.currentTime, 0.05);
-    SND.hiss.gain.setTargetAtTime(0.0,  SND.ctx.currentTime+1.6, 0.4);
+    SND.hiss.gain.setTargetAtTime(0.0,  SND.ctx.currentTime+3.4, 0.5);
     SND.hum.gain.setTargetAtTime(0.0,   SND.ctx.currentTime+0.3, 0.3);
     SND.drone.gain.setTargetAtTime(0.5, SND.ctx.currentTime, 0.05);
-    SND.drone.gain.setTargetAtTime(0.0, SND.ctx.currentTime+1.1, 0.3);
+    SND.drone.gain.setTargetAtTime(0.22, SND.ctx.currentTime+1.3, 0.4);
+    SND.drone.gain.setTargetAtTime(0.0, SND.ctx.currentTime+3.2, 0.5);
   }
 }
 function win(){
@@ -4414,7 +4945,7 @@ function step(dt){
   camera.rotation.set(S.pitch + driftP + S.tilt + Math.sin(S.bob*0.5)*0.005*Math.min(g,1),
                       S.yaw + driftY,
                       -S.swing + Math.cos(S.bob*0.5)*0.007*Math.min(g,1.4));
-  camera.fov = 74 + Math.min(g,2)*1.1;
+  camera.fov = SICHT + Math.min(g,2)*1.1;
   camera.updateProjectionMatrix();
 
   // Akku und Nachtsicht
@@ -4496,37 +5027,137 @@ function step(dt){
   if(toastT > 0){ toastT -= dt; if(toastT <= 0) toastEl.classList.remove('on'); }
 }
 
+/* ---------- Der Uebergriff ----------
+   Sechs Abschnitte, die ineinander laufen: der Satz nach vorn, der
+   Schlag, das Kippen, der Aufprall, das Beugen und erst dann der Riss
+   im Band. Vorher war nach gut zwei Sekunden Schluss, und die Kamera
+   sank dabei ganze dreissig Zentimeter — es sah aus, als sei das Band
+   mitten in der Bewegung gerissen, nicht als sei etwas geschehen. */
+const TOD = {
+  satz:   0.17,   // sie ist heran, der Kopf fuellt das Bild
+  schlag: 0.38,   // der Arm trifft, der Blick reisst weg
+  sturz:  1.22,   // man schlaegt auf dem Boden auf
+  beugen: 2.05,   // sie kommt herunter, ueber den Liegenden
+  riss:   3.10,   // das Laufwerk verliert die Spur
+  ende:   4.20    // Abspann
+};
+
 function deathStep(dt){
-  S.endT += dt;
+  /* Die Pruefung haelt die Folge an und springt an eine Stelle; im
+     Spiel ist S.todFest nie gesetzt und die Uhr laeuft normal. */
+  if(!S.todFest) S.endT += dt;
   const t = S.endT;
 
-  /* Sie steht im nächsten Bild vor der Linse: der Kopf wandert auf Augenhöhe,
-     das Bild schlägt auf, dann reißt das Band. */
-  const rein = Math.min(t/0.11, 1);
-  const d = lerp(2.2, 0.92, rein);
-  const gx = S.pos.x - Math.sin(S.yaw)*d, gz = S.pos.z - Math.cos(S.yaw)*d;
-  MON.group.visible = true;
-  MON.group.position.set(gx, lerp(0, -0.66, rein), gz);          // Kopf auf Augenhöhe
-  MON.group.rotation.y = Math.atan2(S.pos.x - gx, S.pos.z - gz);  // schaut in die Kamera
+  /* Fortschritt der einzelnen Abschnitte, jeder fuer sich auf 0..1. So
+     laesst sich jede Groesse aus dem lesen, was gerade geschieht, statt
+     aus einer einzigen Uhr. */
+  const rein  = clamp(t/TOD.satz, 0, 1);
+  const hieb  = clamp((t-TOD.satz)/(TOD.schlag-TOD.satz), 0, 1);
+  const kippt = clamp((t-TOD.schlag)/(TOD.sturz-TOD.schlag), 0, 1);
+  const beugt = clamp((t-TOD.sturz)/(TOD.beugen-TOD.sturz), 0, 1);
+  const liegt = clamp((t-TOD.beugen)/(TOD.riss-TOD.beugen), 0, 1);
 
-  const schuett = Math.max(0, 1 - t/0.9);
+  /* --- der Kopf des Traegers ---
+     Der Schlag reisst den Blick zur Seite und laesst ihn dort. Danach
+     kippt der Koerper, und ein kippender Koerper faellt nicht
+     gleichmaessig: die ersten Zentimeter dauern laenger als der
+     letzte halbe Meter. Am Boden liegt man schraeg und sieht hinauf. */
+  const fall   = kippt*kippt;
+  const yawAb  = hieb*0.66 + kippt*0.22;
+  /* Nicht ganz auf die Seite: bei einem Dreiviertel-Rechtwinkel steht
+     das Bild quer, und was senkrecht vor einem steht, laeuft dann
+     waagerecht aus dem Bild heraus. Fuenfunddreissig Grad reichen, um
+     zu zeigen, dass man liegt. */
+  const roll   = hieb*0.22 + fall*0.42;
+  const nickAb = hieb*(-0.22) + fall*0.88;              // erst weg, dann hinauf zu ihr
+
+  /* --- die Gestalt ---
+     Erst der Satz nach vorn, dann weicht sie beim Schlag einen Schritt
+     zurueck — der Arm ist ausgestreckt, der Koerper nicht —, und wenn
+     man liegt, kommt sie herunter.
+     Sie folgt dabei dem Blick: waehrend man zu Boden geht, tritt sie um
+     einen herum. Stuende sie weiter in der Richtung, in die man vor dem
+     Schlag gesehen hat, laege man am Ende allein auf dem Teppich und
+     saehe eine Wand — der Schlag hat den Kopf ja um ein halbes
+     Rechtwinkel weggerissen. */
+  const folgt = clamp((t-TOD.schlag)/(TOD.beugen-TOD.schlag), 0, 1);
+  const gier  = S.yaw + yawAb*folgt;
+  /* Beim Fallen entfernt man sich von ihr, beim Beugen kommt sie
+     zurueck. Zu dicht darf sie nicht: eine Gestalt von zweieinhalb
+     Metern in einem Meter Abstand ist nur noch eine dunkle Flaeche. */
+  const d  = lerp(2.5, 0.92, rein*rein) + kippt*0.62 - beugt*0.79 - liegt*0.20;
+  const gx = S.pos.x - Math.sin(gier)*d, gz = S.pos.z - Math.cos(gier)*d;
+  MON.group.visible = true;
+  /* Solange man steht, muss ihr Kopf auf Augenhoehe herunter. Liegt
+     man, steht sie in voller Groesse ueber einem und kommt dann ins
+     Bild — von unten gesehen ist sie um einiges groesser. */
+  /* Der Koerper sitzt bei gut einem Meter ueber ihrem Fusspunkt — der
+     Rest sind Glieder. Also muss der Koerper auf die Blickachse, sonst
+     sieht man nur Beine und dahinter die Wand. */
+  MON.group.position.set(gx, lerp(-0.72, 0.0, kippt) - beugt*0.37, gz);
+  MON.group.rotation.order = 'YXZ';
+  MON.group.rotation.y = Math.atan2(S.pos.x - gx, S.pos.z - gz);
+  MON.group.rotation.x = -beugt*0.50 - liegt*0.12;      // neigt sich herunter
+  MON.group.rotation.z = Math.sin(t*2.3)*0.035*beugt;   // sie steht nicht still
+
+  let hoehe = lerp(CFG.eye, 0.34, fall);
+  /* Aufprall: der Kopf federt einmal nach, dann liegt er. */
+  const seitPrall = Math.max(0, t - TOD.sturz);
+  if(t >= TOD.sturz) hoehe += Math.exp(-seitPrall*9.5)*Math.sin(seitPrall*27.0)*0.052;
+
+  /* Erschuetterung: beim Schlag am staerksten, beim Aufprall noch
+     einmal, danach nur noch das Zittern dessen, der am Boden liegt. */
+  const beben = Math.exp(-Math.max(0, t-TOD.satz)*4.0)*1.0
+              + Math.exp(-Math.abs(t-TOD.sturz)*11.0)*0.85;
+  const zuck  = beugt * (0.030 + 0.022*Math.sin(t*15.0)) * (1-liegt*0.5);
+  const w     = beben*0.11 + zuck;
+
   camera.position.set(
-    S.pos.x + (Math.random()-0.5)*0.10*schuett,
-    CFG.eye - Math.min(t*0.35, 0.30) + (Math.random()-0.5)*0.12*schuett,
-    S.pos.z + (Math.random()-0.5)*0.10*schuett);
-  camera.rotation.set(S.pitch + (Math.random()-0.5)*0.10*schuett,
-                      S.yaw + (Math.random()-0.5)*0.10*schuett,
-                      (Math.random()-0.5)*0.22*schuett);
-  camera.fov = lerp(74, 101, rein) - Math.max(0, t-0.3)*9;
-  camera.fov = clamp(camera.fov, 62, 101);
+    S.pos.x + (Math.random()-0.5)*w*0.9,
+    hoehe   + (Math.random()-0.5)*w,
+    S.pos.z + (Math.random()-0.5)*w*0.9);
+  camera.rotation.set(
+    S.pitch + nickAb + (Math.random()-0.5)*w*1.1,
+    S.yaw   + yawAb  + (Math.random()-0.5)*w*1.1,
+    roll             + (Math.random()-0.5)*w*1.8);
+
+  /* Die Linse: beim Satz reisst sie auf, beim Liegen zieht sie wieder
+     zu — man kommt ihr nicht naeher, sie kommt einem naeher. */
+  camera.fov = clamp(lerp(SICHT, SICHT+29, rein) - kippt*13 - beugt*9 + liegt*3, SICHT-12, SICHT+29);
   camera.updateProjectionMatrix();
 
+  /* Die Lampe muss mit. Sie lief bisher nur in der Spielschleife, blieb
+     also beim Tod stehen, wo sie beim letzten Schritt war, und zeigte in
+     die alte Richtung — das Bild wurde schwarz, kaum dass es losging.
+     Und sie brennt weiter, auch mit leerem Akku: ein Ueberfall, den man
+     nicht sieht, ist keiner. */
+  camera.updateMatrixWorld();
+  lampeSchritt(dt, false, true);
   updateLights(dt, S.t, 1);
-  S.glitch = 1;
-  postMat.uniforms.uRed.value = Math.max(0, 0.55 - t*0.5);
-  postMat.uniforms.uStatic.value = t < 0.10 ? 1 : (t > 0.55 ? Math.min((t-0.55)*4, 1) : 0);
-  if(t > 1.5) postMat.uniforms.uFade.value = Math.max(0, 1-(t-1.5)*1.6);
-  if(t > 2.4 && scEnd.classList.contains('hidden')){
+
+  /* --- Ton an den beiden Marken --- */
+  if(S.todTon < 1 && t >= TOD.satz){     S.todTon = 1; schlagTon(); }
+  if(S.todTon < 2 && t >= TOD.sturz){    S.todTon = 2; aufprallTon(); }
+
+  /* --- was das Band daraus macht ---
+     Rot steht fuer den Schlag, nicht fuer den ganzen Tod: zweimal kurz,
+     nicht durchgehend. Das Rauschen kommt am Schnitt, beim Aufprall und
+     am Ende — dazwischen soll man sehen, was geschieht. */
+  S.glitch = Math.max(0.35, 1 - liegt*0.3);
+  postMat.uniforms.uRed.value =
+      Math.max(0, 0.62 - Math.max(0, t-TOD.satz)*2.6)
+    + Math.max(0, 0.40 - Math.abs(t-TOD.sturz)*3.2);
+  postMat.uniforms.uStatic.value =
+      t < 0.09                       ? 1
+    : Math.abs(t-TOD.sturz) < 0.09   ? 0.62
+    : t > TOD.riss                   ? Math.min((t-TOD.riss)*1.6, 1)
+    :                                  0;
+  /* Bis zum Riss steht das Bild offen. Wer frueh stirbt, erwischt sonst
+     die Einblendung des Spielanfangs und sieht die Folge durch einen
+     halb geschlossenen Vorhang. */
+  if(t > TOD.riss+0.45) postMat.uniforms.uFade.value = Math.max(0, 1-(t-TOD.riss-0.45)*1.5);
+  else postMat.uniforms.uFade.value = Math.min(1, postMat.uniforms.uFade.value + dt*2.5);
+  if(t > TOD.ende && scEnd.classList.contains('hidden')){
     endScreen('END OF TAPE', 'Das Band bricht an dieser Stelle ab.<br>Was danach kommt, hat niemand gesehen.');
   }
 }
@@ -4899,6 +5530,10 @@ window.FT = {
                                        z:+v.z.toFixed(2), dreh:+v.dreh.toFixed(3)})); },
   kabelOrte(){ return KABEL.map(k => ({ x:+k.p[0].x.toFixed(1), z:+k.p[0].z.toFixed(1),
                                         lang:+((KABEL_GLIED-1)*k.L).toFixed(2) })); },
+  /* Fuer die Pruefung der Todesfolge: sie steht ploetzlich davor,
+     und die Folge laesst sich anhalten und abschreiten. */
+  toeten(){ MON.pos.set(S.pos.x - Math.sin(S.yaw)*2.5, 0, S.pos.z - Math.cos(S.yaw)*2.5); die(); },
+  todZeit(t){ S.todFest = true; S.endT = t; S.todTon = 9; },
   MAT, THREE, scene, camera, POST: postMat, BAND: bandMat,
   S, IN, MUSIC, SND, MON,
 };
