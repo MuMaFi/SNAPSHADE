@@ -105,7 +105,7 @@ let quality = QUALITY[localStorage.getItem('ft_q') || 'mid'] || QUALITY.mid;
 /* Schwierigkeitsgrade. Die Etage wird immer mit der größten Zahl an Fundstücken
    gebaut; überzählige werden beim Start abgeschaltet. So lässt sich der Grad
    noch im Menü wechseln, ohne alles neu zu erzeugen. */
-const MAXTAPES = 8, MAXBATT = 7;
+const MAXTAPES = 8, MAXBATT = 7, MAXMANDEL = 3;
 const DIFFS = {
   baby: {
     tapes:4, batts:6, hunt:2.75, sight:18, cone:Math.cos(1.00), fang:1.00,
@@ -391,6 +391,30 @@ function labelTex(){
   x.fillStyle='#8a8266'; x.font='16px "Courier New",monospace';
   x.fillText('VHS · SP · 120', 26, 126);
   grain(x,w,h,10);
+  return c;
+}
+
+/* Das Etikett einer Flasche Almond Water. Es wickelt sich einmal um den
+   Zylinder, also steht die Schrift zweimal darauf — sonst sieht man von
+   der falschen Seite nur weisses Plastik. Grau, nuechtern, mit der
+   Objektnummer: so steht es in den Akten. */
+function mandelTex(){
+  const w=512,h=128,c=cv(w,h),x=c.getContext('2d');
+  /* Dunkelgrau auf hellem Plastik. Hell auf hell verschwindet im
+     Lampenkegel — und der Kegel ist genau der Ort, an dem man die
+     Flasche finden soll. */
+  x.fillStyle='#43443e'; x.fillRect(0,0,w,h);
+  x.fillStyle='#2d2e2a'; x.fillRect(0,0,w,12); x.fillRect(0,h-12,w,12);
+  for(let k=0;k<2;k++){
+    const ox = k*256;
+    x.fillStyle='#ddddd2'; x.font='bold 32px "Courier New",monospace';
+    x.fillText('ALMOND', ox+20, 56);
+    x.fillText('WATER',  ox+20, 90);
+    x.fillStyle='#9a9b8e'; x.font='15px "Courier New",monospace';
+    x.fillText('OBJECT 1', ox+152, 90);
+    x.fillStyle='#8d8878'; x.fillRect(ox+152, 36, 86, 3);
+  }
+  grain(x,w,h,8);
   return c;
 }
 
@@ -773,6 +797,23 @@ const MAT = {
      fällt von unten hinein und trifft auf Blech und Staub. */
   deckenloch: new THREE.MeshStandardMaterial({ color:0x0a0a0c, roughness:0.95,
                                           metalness:0.0, envMapIntensity:UMG*0.3 }),
+  /* Die Wand eines Schachts. Hinter dem Teppich steckt kein zweiter
+     Teppich, sondern roher Estrich mit der Kante des Unterbodens. Sie
+     muss hell genug sein, dass die Lampe darin eine Tiefe zeichnet —
+     ein ganz schwarzes Loch liest sich als Fehler in der Grafik, nicht
+     als Abgrund. */
+  schacht: new THREE.MeshStandardMaterial({ color:0x2e2b23, roughness:0.97,
+                                          normalMap:RAUHFASER,
+                                          normalScale:new THREE.Vector2(0.55, 0.55),
+                                          metalness:0.0, envMapIntensity:UMG*0.2 }),
+  /* Die obersten Zentimeter, wo der Teppich abgeschnitten ist und der
+     Estrich im Licht steht. Sie sind das Einzige, was ein Loch
+     ankuendigt: eine helle Linie, die im Lampenkegel aufblitzt, bevor
+     der Boden aufhoert. Ohne sie faellt man in ein Loch, das man nie
+     gesehen hat, und das ist keine schwierige Passage, sondern eine
+     unfaire. */
+  kragen: new THREE.MeshStandardMaterial({ color:0x8d8674, roughness:0.88,
+                                          metalness:0.0, envMapIntensity:UMG*0.9 }),
   /* Flecken, Ränder, Abriebspuren. In einer hellen Etage genügte ein
      Hauch; in einer dunklen sieht man sie nur im Lichtkegel, und dort
      müssen sie dann auch wirklich da sein. Ein Raum ohne Gebrauchsspuren
@@ -815,6 +856,14 @@ const MAT = {
   tapeBody: new THREE.MeshStandardMaterial({ color:0x1a1712, roughness:0.55, metalness:0.1 }),
   tapeLbl:  new THREE.MeshStandardMaterial({ map:fromCanvas(labelTex(),1,1), roughness:0.7, metalness:0 }),
   batt:  new THREE.MeshStandardMaterial({ color:0x2a2a2e, roughness:0.5, metalness:0.4 }),
+  /* Die Flasche: duennes, milchiges Plastik. Es laesst Licht durch, aber
+     nicht hindurch — eine klare Flasche in einem Flur ohne Fenster waere
+     einfach unsichtbar. */
+  mandelF: new THREE.MeshStandardMaterial({ color:0xcfd4cc, roughness:0.28, metalness:0.0,
+                                      transparent:true, opacity:0.80, envMapIntensity:UMG*2.4 }),
+  mandelD: new THREE.MeshStandardMaterial({ color:0xb9c2ae, roughness:0.42, metalness:0.0,
+                                          envMapIntensity:UMG*1.8 }),
+  mandelL: new THREE.MeshStandardMaterial({ map:fromCanvas(mandelTex(),1,1), roughness:0.72, metalness:0 }),
   door:  new THREE.MeshStandardMaterial({ color:0x6d6a5c, roughness:0.45, metalness:0.6 }),
   signOn:  new THREE.MeshBasicMaterial({ color:0x39d15a, fog:false }),
   signOff: new THREE.MeshBasicMaterial({ color:0x3a1414, fog:false }),
@@ -910,6 +959,97 @@ for(let x=LM.bx;x<LM.bx+4;x++) wallHz[hi(x, LM.by)] = (x === LM.bx+2) ? 0 : 1;  
 LM.cell = idx(LM.bx+2, LM.by);
 LM.vx = (LM.bx+2)*CS + CS/2;
 LM.vz = LM.by*CS + CS/2;
+
+/* ---------- Die Pitfalls ----------
+   In den Berichten ueber diese Etage taucht immer wieder derselbe Ort
+   auf: ein grosser leerer Saal, dessen Boden aus viereckigen Loechern
+   besteht, zwischen denen nur schmale Stege stehen. Wohin sie fuehren,
+   weiss niemand. Wer hineinfaellt, wird nicht wiedergesehen — das ist
+   das Einzige, worin sich alle Berichte einig sind.
+   Hier ist es ein Saal je Etage, manchmal zwei, und keine zwei sind
+   gleich: mal drei Zellen im Quadrat, mal vier, und die Stege mal
+   breiter, mal so schmal, dass man den Schritt setzen muss. Innen
+   ohne Wand und ohne Pfeiler, in der Mitte eine Insel. Auf sie kommt
+   nur, wer aufpasst, wohin er tritt — und genau deshalb liegt dort
+   etwas, das man haben will. */
+const PF_MAX = 4;                    // so gross kann ein Saal werden
+const PITFALLS  = [];
+{
+  const wieviele = 1 + (rnd() < 0.55 ? 1 : 0);
+  for(let n=0; n<wieviele; n++){
+    /* Je groesser der Saal, desto laenger die Loecher — die Stege
+       bleiben schmal, sonst waere die Passage bei vier Zellen leichter
+       statt schwerer. */
+    const PF_ZELLEN = rnd() < 0.45 ? 4 : 3;
+    const PF_STEG   = 0.82 + rnd()*0.34;
+    let bx = -1, by = -1;
+    for(let v=0; v<400 && bx < 0; v++){
+      const tx = 1 + ri(G - PF_MAX - 1), ty = 1 + ri(G - PF_MAX - 1);
+      /* Nicht ueber die Landmarke und nicht ueber einen schon
+         gewaehlten Saal — zwei Loecherfelder nebeneinander waeren
+         keine Besonderheit mehr, sondern ein Muster. */
+      if(Math.abs(tx - LM.bx) < 6 && Math.abs(ty - LM.by) < 6) continue;
+      let gut = true;
+      for(const p of PITFALLS)
+        if(Math.abs(tx - p.bx) < PF_MAX + 3 && Math.abs(ty - p.by) < PF_MAX + 3) gut = false;
+      if(gut){ bx = tx; by = ty; }
+    }
+    if(bx < 0) break;
+    /* Innen ausraeumen: keine Pfeiler, keine Innenwaende. Die
+       Aussenwaende bleiben, wie sie sind — der Saal soll Zugaenge
+       haben, und wo keine Wand steht, geht man eben hinein. */
+    for(let y=by; y<by+PF_ZELLEN; y++) for(let x=bx; x<bx+PF_ZELLEN; x++){
+      blocked[idx(x,y)] = 0;
+      if(x > bx) wallV[vi(x,y)] = 0;
+      if(y > by) wallHz[hi(x,y)] = 0;
+    }
+    const x0 = bx*CS, z0 = by*CS, w = PF_ZELLEN*CS;
+    /* Drei mal drei Felder, vier Stege dazwischen. Das mittlere Feld
+       ist kein Loch, sondern die Insel. */
+    const L = (w - 4*PF_STEG) / 3;
+    const loecher = [];
+    for(let j=0;j<3;j++) for(let i=0;i<3;i++){
+      if(i === 1 && j === 1) continue;
+      const lx = x0 + PF_STEG + i*(L + PF_STEG), lz = z0 + PF_STEG + j*(L + PF_STEG);
+      loecher.push([lx, lz, lx + L, lz + L]);
+    }
+    PITFALLS.push({ bx, by, x0, z0, x1: x0 + w, z1: z0 + w, L, steg: PF_STEG, zellen: PF_ZELLEN, loecher,
+                    inselX: x0 + PF_STEG + (L + PF_STEG) + L/2,
+                    inselZ: z0 + PF_STEG + (L + PF_STEG) + L/2 });
+  }
+}
+/* Steht hier ein Fuss noch auf etwas? Geprueft wird der Mittelpunkt,
+   nicht der ganze Spieler: ein Steg von knapp einem Meter ist schmaler
+   als der Spieler breit ist, und wer auf einem Steg balanciert, haengt
+   nun einmal ueber beiden Seiten. */
+function istLoch(x, z){
+  for(const p of PITFALLS){
+    if(x < p.x0 || x > p.x1 || z < p.z0 || z > p.z1) continue;
+    for(const l of p.loecher)
+      if(x > l[0] && x < l[2] && z > l[1] && z < l[3]) return true;
+  }
+  return false;
+}
+/* Der Saal selbst, Stege und Insel eingeschlossen. Dort steht nichts:
+   ein Pitfall-Saal ist leer, und zwar auffaellig leer — das ist das
+   Erste, woran man merkt, dass dieser Raum anders gemeint ist als die
+   dreihundert davor. */
+function imSaal(x, z){
+  for(const p of PITFALLS)
+    if(x > p.x0 - 0.6 && x < p.x1 + 0.6 && z > p.z0 - 0.6 && z < p.z1 + 0.6) return true;
+  return false;
+}
+/* Mit Rand: fuer alles, was nicht hineinfallen soll — die Gestalt,
+   die Wegfindung, und die Frage, wo ein Fundstueck liegen darf. */
+function lochNah(x, z, rand){
+  const r = rand === undefined ? 0.45 : rand;
+  for(const p of PITFALLS){
+    if(x < p.x0 - r || x > p.x1 + r || z < p.z0 - r || z > p.z1 + r) continue;
+    for(const l of p.loecher)
+      if(x > l[0]-r && x < l[2]+r && z > l[1]-r && z < l[3]+r) return true;
+  }
+  return false;
+}
 
 /* Die Wandzüge können Zellen komplett einmauern. Alles, was nicht am
    größten Bereich hängt, wird angebunden — sonst steht der Spieler in
@@ -1058,6 +1198,10 @@ let startCell = -1;
   for(let i=0;i<G*G;i++){
     if(blocked[i]) continue;
     const x=i%G, y=(i/G)|0;
+    /* Nicht im Pitfall-Saal anfangen. Dessen Zellen sind frei, und die
+       Mitte einer solchen Zelle liegt meistens genau ueber einem Loch —
+       man waere gefallen, bevor das Band ueberhaupt laeuft. */
+    if(imSaal(x*CS + CS/2, y*CS + CS/2)) continue;
     const d = Math.abs(x-G/2) + Math.abs(y-G/2);
     if(d < best){ best=d; startCell=i; }
   }
@@ -1214,7 +1358,11 @@ const EG = Math.ceil(SPAN/EC) + 2;
 let ERREICHT = null;
 function erreichbarVon(x0, z0){
   const e = new Uint8Array(EG*EG);
-  const frei = (ix, iz) => freeP(ix*EC, iz*EC);
+  /* Ueber ein Loch fuehrt kein Weg. Die Stege sind 0,95 m breit, also
+     liegen quer darueber immer noch mindestens drei Felder dieses
+     Rasters — die Flutfuellung kommt hinueber, der Spieler also auch,
+     wenn er sich Muehe gibt. */
+  const frei = (ix, iz) => freeP(ix*EC, iz*EC) && !istLoch(ix*EC, iz*EC);
   const i0 = Math.round(x0/EC), j0 = Math.round(z0/EC);
   if(i0<0 || j0<0 || i0>=EG || j0>=EG || !frei(i0, j0)) return e;
   const q = [j0*EG+i0]; e[q[0]] = 1;
@@ -1232,7 +1380,12 @@ function istErreichbar(x, z){
   const ix = Math.round(x/EC), iz = Math.round(z/EC);
   return ix>=0 && iz>=0 && ix<EG && iz<EG && !!ERREICHT[iz*EG+ix];
 }
-const freeM = (x,z) => freeIn(OCC_M,x,z);
+/* Die Gestalt haelt grosszuegig Abstand von den Loechern. Sie koennte
+   die Stege nicht treffen — sie ist breiter als der Spieler und laeuft
+   stur auf ihn zu —, und eine Verfolgerin, die unterwegs in ein Loch
+   faellt, nimmt dem Saal jeden Schrecken. Sie wartet dann eben am
+   Rand. */
+const freeM = (x,z) => freeIn(OCC_M,x,z) && !lochNah(x,z,0.9);
 function losClear(ax,az,bx,bz){
   const dx=bx-ax, dz=bz-az, n=Math.ceil(Math.hypot(dx,dz)/0.28);
   for(let i=1;i<n;i++){ const t=i/n; if(!freeIn(OCC_RAW, ax+dx*t, az+dz*t)) return false; }
@@ -1298,9 +1451,88 @@ function place(mesh, i, x, y, z, rot){
   mesh.setMatrixAt(i, m4.compose(vv,qt,s1));
 }
 
-const floorM = new THREE.Mesh(new THREE.PlaneGeometry(SPAN,SPAN), MAT.floor);
-floorM.rotation.x = -Math.PI/2; floorM.position.set(SPAN/2, 0, SPAN/2);
+/* Ein Stueck Boden. Die Lage kommt aus der Welt, und die Textur auch:
+   die Bahnen des Teppichs laufen ueber die ganze Etage durch, also darf
+   das UV nicht bei jedem Teilstueck wieder bei null anfangen, sonst
+   sieht man die Naht zwischen zwei Rechtecken sofort. */
+function bodenFlaeche(x0, z0, x1, z1, y){
+  const g = new THREE.PlaneGeometry(x1-x0, z1-z0);
+  g.rotateX(-Math.PI/2);
+  g.translate((x0+x1)/2, y||0, (z0+z1)/2);
+  const P = g.attributes.position, U = g.attributes.uv;
+  for(let i=0;i<U.count;i++) U.setXY(i, P.getX(i)/SPAN, P.getZ(i)/SPAN);
+  return g;
+}
+
+/* Der Boden ist nicht mehr eine Platte, denn in den Pitfall-Saelen fehlt
+   er stellenweise. Also wird die Etage in waagerechte Baender zerlegt:
+   an jeder Lochkante faengt ein neues Band an, und in jedem Band bleibt
+   vom Boden uebrig, was kein Loch ueberdeckt. Das ergibt exakt
+   rechteckige Reste ohne Ueberlappung, egal wie die Loecher liegen. */
+function bodenStuecke(){
+  const grenzen = new Set([0, SPAN]);
+  const alle = [];
+  for(const p of PITFALLS) for(const l of p.loecher){ alle.push(l); grenzen.add(l[1]); grenzen.add(l[3]); }
+  const zl = [...grenzen].sort((a,b) => a-b);
+  const teile = [];
+  for(let k=0;k<zl.length-1;k++){
+    const za = zl[k], zb = zl[k+1];
+    if(zb - za < 1e-4) continue;
+    const zm = (za+zb)/2;
+    const quer = alle.filter(l => l[1] <= zm && l[3] >= zm)
+                     .map(l => [l[0], l[2]])
+                     .sort((a,b) => a[0]-b[0]);
+    let x = 0;
+    for(const [xa, xb] of quer){
+      if(xa > x + 1e-4) teile.push([x, za, xa, zb]);
+      if(xb > x) x = xb;
+    }
+    if(x < SPAN - 1e-4) teile.push([x, za, SPAN, zb]);
+  }
+  return teile;
+}
+
+const floorM = new THREE.Mesh(
+  PITFALLS.length
+    ? verschmelze(bodenStuecke().map(t => [bodenFlaeche(t[0], t[1], t[2], t[3], 0), new THREE.Matrix4()]))
+    : bodenFlaeche(0, 0, SPAN, SPAN, 0),
+  MAT.floor);
 floorM.receiveShadow = true; scene.add(floorM);
+
+/* Unter jedem Loch ein Schacht: vier Innenwaende und ein Grund so tief,
+   dass die Lampe ihn nicht mehr erreicht. Eine umgestuelpte Kiste tut
+   das in einem Stueck — ihre Deckflaeche liegt genau in der Bodenebene
+   und zeigt nach unten, wird also von oben gar nicht gezeichnet. Man
+   schaut hinein, nicht darauf. */
+/* Sechsundzwanzig Meter, und alle drei Meter ein Absatz: das ist die
+   Hoehe von acht Geschossen, und genau darum geht es. Ein glatter
+   Schacht zeigt beim Fallen gar nichts — eine Wand ohne Merkmal sieht
+   stehend aus, egal wie schnell man daran vorbeisaust. Die Absaetze
+   sind das, was vorbeizieht. */
+const SCHACHT_T = 58.0, KRAGEN_H = 0.17, ABSATZ = 3.05;
+if(PITFALLS.length){
+  const tief = [], kragen = [];
+  for(const p of PITFALLS) for(const l of p.loecher){
+    const b = l[2]-l[0], t = l[3]-l[1], mx = (l[0]+l[2])/2, mz = (l[1]+l[3])/2;
+    tief.push([umgestuelpt(new THREE.BoxGeometry(b, SCHACHT_T, t)),
+               lage(mx, -KRAGEN_H - SCHACHT_T/2, mz)]);
+    /* Der Kragen sitzt eine Spur enger als das Loch, sonst streiten
+       sich seine Flaechen mit denen des Schachts um dieselbe Ebene und
+       das Bild flimmert. */
+    kragen.push([umgestuelpt(new THREE.BoxGeometry(b-0.004, KRAGEN_H, t-0.004)),
+                 lage(mx, -KRAGEN_H/2, mz)]);
+    /* Nur die obersten zwanzig Meter bekommen Absaetze. Tiefer ist das
+       Bild laengst ausgeblendet, und was niemand sieht, muss auch
+       nicht gezeichnet werden. */
+    for(let y = -ABSATZ; y > -20.0; y -= ABSATZ)
+      kragen.push([umgestuelpt(new THREE.BoxGeometry(b-0.05, 0.13, t-0.05)),
+                   lage(mx, y, mz)]);
+  }
+  const m1 = new THREE.Mesh(verschmelze(tief), MAT.schacht);
+  m1.name = 'schaechte'; scene.add(m1);
+  const m2 = new THREE.Mesh(verschmelze(kragen), MAT.kragen);
+  m2.name = 'lochkanten'; m2.receiveShadow = quality.shadows; scene.add(m2);
+}
 
 const ceilM = new THREE.Mesh(new THREE.PlaneGeometry(SPAN,SPAN), MAT.ceil);
 /* Die Decke nimmt keine Schatten an, und das ist nicht gespart, sondern
@@ -2469,6 +2701,36 @@ const PALETTE_GEO = (() => {
   return verschmelze(t);
 })();
 
+/* --- Eine angebrochene Kiste Almond Water. Irgendwer hat hier einmal
+       eingelagert, was in den Akten als Object 1 gefuehrt wird, und
+       dann war es ihm offenbar nicht mehr wichtig. Dass man das Zeug
+       auch so in der Halle herumstehen sieht, ist der eigentliche
+       Zweck: dann erkennt man die Flasche wieder, die auf der Insel
+       liegt, und weiss, dass sie etwas taugt. --- */
+const KISTE_KARTON = (() => {
+  const t = [];
+  t.push([new THREE.BoxGeometry(0.46, 0.145, 0.33), lage(0, 0.0725, 0)]);
+  /* Die aufgeklappten Laschen: zwei stehen hoch, eine haengt. */
+  t.push([new THREE.BoxGeometry(0.46, 0.125, 0.012), lage(0, 0.205, -0.165)]);
+  t.push([new THREE.BoxGeometry(0.012, 0.115, 0.33), lage(0.230, 0.200, 0)]);
+  t.push([new THREE.BoxGeometry(0.46, 0.012, 0.115), lage(0, 0.147, 0.222, -0.38, 0, 0)]);
+  return verschmelze(t);
+})();
+const KISTE_FLASCHEN = (() => {
+  const t = [];
+  const fl = new THREE.CylinderGeometry(0.034, 0.036, 0.152, 10);
+  const hals = new THREE.CylinderGeometry(0.015, 0.030, 0.052, 8);
+  /* Zwei Reihen zu drei, und eine fehlt — angebrochen eben. */
+  let k = 0;
+  for(let j=0;j<2;j++) for(let i=0;i<3;i++){
+    if(++k === 5) continue;
+    const x = -0.152 + i*0.152, z = -0.082 + j*0.164;
+    t.push([fl,   lage(x, 0.145 + 0.076, z)]);
+    t.push([hals, lage(x, 0.145 + 0.152 + 0.026, z)]);
+  }
+  return verschmelze(t);
+})();
+
 /* --- Schalter und Dosen. Einzeln unscheinbar, aber sie sagen dem Auge,
        dass die Wand eine Wand ist und keine Flaeche. --- */
 const SCHALTER_GEO = (() => {
@@ -2516,6 +2778,7 @@ const MISCHUNG = {
              tv:0.15, loescher:0.70, telefon:0.40, gitter:0.90, stuhl:0.30, tisch:0.25 }
 };
 function zonePasst(x, z, art){
+  if(imSaal(x, z)) return false;
   const g = MISCHUNG[zoneBei(x, z)][art];
   return g >= 1 || rnd() < g;
 }
@@ -2555,7 +2818,7 @@ for(let i=0;i<G*G;i++){
    im Mauerwerk steckt, sagt das deutlicher als jedes Geräusch. Die
    Hälfte steht ordentlich im Raum — sonst wäre es ein Effekt und keine
    Beobachtung. */
-for(let gesetzt=0, zTische=Math.round(18*quality.anzahl); gesetzt<zTische; gesetzt++){
+for(let gesetzt=0, zTische=Math.round(18*quality.anzahl), v=0; gesetzt<zTische && v<600; v++){
   if(rnd() < 0.55 && segs.length){
     /* In der Wand: quer zur Wandebene um ein halbes Tischmaß versetzt,
        mal nach der einen, mal nach der anderen Seite. Nichts davon hängt
@@ -2563,17 +2826,17 @@ for(let gesetzt=0, zTische=Math.round(18*quality.anzahl); gesetzt<zTische; geset
     const w = pick(segs);
     const tief = (0.16 + rnd()*0.34) * (rnd()<0.5 ? 1 : -1);
     const laengs = (rnd()-0.5)*CS*0.7;
-    tischSetzen(w[0] + (w[2]===0 ? laengs : tief),
-                -rnd()*0.06,
-                w[1] + (w[2]===0 ? tief : laengs),
-                rnd()*6.28, 0, (rnd()-0.5)*0.10);
+    const tx = w[0] + (w[2]===0 ? laengs : tief), tz = w[1] + (w[2]===0 ? tief : laengs);
+    if(imSaal(tx, tz)) continue;
+    tischSetzen(tx, -rnd()*0.06, tz, rnd()*6.28, 0, (rnd()-0.5)*0.10);
   } else {
     const c = pick(FREE);
-    const cx = (c%G)*CS+CS/2, cz = ((c/G)|0)*CS+CS/2;
+    const cx = (c%G)*CS+CS/2 + (rnd()-0.5)*2.4, cz = ((c/G)|0)*CS+CS/2 + (rnd()-0.5)*2.4;
+    if(imSaal(cx, cz)) continue;
     const um = rnd() < 0.18;
-    tischSetzen(cx + (rnd()-0.5)*2.4, um ? 0.41 : 0, cz + (rnd()-0.5)*2.4,
-                rnd()*6.28, 0, um ? Math.PI*0.52 : 0);
+    tischSetzen(cx, um ? 0.41 : 0, cz, rnd()*6.28, 0, um ? Math.PI*0.52 : 0);
   }
+  gesetzt++;
 }
 /* Und jetzt alles auf einmal in die Szene. */
 for(const [geo, mat, lagen] of [[STUHL_ROHR, MAT.rohr, STUHL_LAGEN],
@@ -2588,9 +2851,12 @@ for(const [geo, mat, lagen] of [[STUHL_ROHR, MAT.rohr, STUHL_LAGEN],
 }
 for(let i=0;i<Math.round(G*G/3.2*quality.anzahl);i++){   // mehr Spuren: man sieht nur, was im Kegel liegt
   const r0=0.5+rnd()*1.1;
+  const px = rnd()*SPAN, pz = rnd()*SPAN;
+  /* Ein Fleck, der ueber einem Loch schwebt, verraet die ganze Masche. */
+  if(lochNah(px, pz, r0)) continue;
   const st=new THREE.Mesh(new THREE.PlaneGeometry(r0*2, r0*2*(0.7+rnd()*0.6)), MAT.stain);
   st.rotation.x=-Math.PI/2; st.rotation.z=rnd()*6.28;
-  st.position.set(rnd()*SPAN, 0.012, rnd()*SPAN);
+  st.position.set(px, 0.012, pz);
   props.add(st);
 }
 /* ---------- Was an den Waenden herunter- und hochlaeuft ----------
@@ -2636,10 +2902,12 @@ for(let i=0;i<Math.round(G*G/3.2*quality.anzahl);i++){   // mehr Spuren: man sie
   const spurT = [];
   for(let i=0, n=Math.round(60*quality.anzahl); i<n; i++){
     const c = pick(FREE);
+    const px = (c%G)*CS + CS/2 + (rnd()-0.5)*2.6;
+    const pz = ((c/G)|0)*CS + CS/2 + (rnd()-0.5)*2.6;
+    if(imSaal(px, pz)) continue;
     const g = new THREE.PlaneGeometry(1.8 + rnd()*2.6, 1.8 + rnd()*2.6);
     g.rotateX(-Math.PI/2);
-    spurT.push([g, lage((c%G)*CS + CS/2 + (rnd()-0.5)*2.6, 0.009,
-                        ((c/G)|0)*CS + CS/2 + (rnd()-0.5)*2.6, 0, rnd()*6.28, 0)]);
+    spurT.push([g, lage(px, 0.009, pz, 0, rnd()*6.28, 0)]);
   }
   for(const [teile, mat, name] of [[laeuferT, MAT.laeufer, 'laeufer'],
                                    [saumT,    MAT.saum,    'saum'],
@@ -2829,6 +3097,16 @@ for(let i=0, zFlecken=Math.round(95*quality.anzahl); i<zFlecken; i++){
     n++;
   }
 
+  /* --- Kisten Almond Water --- */
+  const KISTE_LAGEN = [];
+  for(let n=0, ziel=Math.round(9*quality.anzahl), v=0; n<ziel && v<700; v++){
+    const x = rnd()*SPAN, z = rnd()*SPAN;
+    if(!zelleFrei(x, z) || !zonePasst(x, z, 'karton')) continue;
+    KISTE_LAGEN.push(lage(x, 0, z, 0, rnd()*6.28, 0));
+    SOLIDS.push([x, z, 0.26, 0.20]);
+    n++;
+  }
+
   /* --- Schalter und Dosen. Einzeln unscheinbar, aber sie sagen dem
          Auge, dass die Wand eine Wand ist und keine Flaeche. --- */
   for(let n=0, ziel=Math.round(34*quality.anzahl), v=0; n<ziel && v<900; v++){
@@ -2921,6 +3199,8 @@ for(let i=0, zFlecken=Math.round(95*quality.anzahl); i<zFlecken; i++){
         [TV_ROEHRE,    MAT_GLAS,  TV_LAGEN,      false, 'roehre',  0.06],
         [PAPIER_GEO,   MAT_PAPIER,PAPIER_LAGEN,  false, 'papier',  0.16],
         [PALETTE_GEO,  MAT_HOLZ,  PALETTE_LAGEN, true,  'palette', 0.18],
+        [KISTE_KARTON, MAT_PAPPE, KISTE_LAGEN,   true,  'kiste',   0.14],
+        [KISTE_FLASCHEN,MAT_KUNST,KISTE_LAGEN,    true,  'kistefl', 0.07],
         [SCHALTER_GEO, MAT_PLUG,  SCHALT_LAGEN,  false, 'schalter',0.10]]){
     if(!lagen.length) continue;
     const m = new THREE.Mesh(verschmelze(lagen.map(l => [geo, l, ton(spanne)])), mat);
@@ -2935,7 +3215,7 @@ for(let i=0, zFlecken=Math.round(95*quality.anzahl); i<zFlecken; i++){
                       spender:WSP_LAGEN, wagen:WAGEN_LAGEN, leiter:LEITER_LAGEN,
                       loescher:LOESCH_LAGEN, telefon:TEL_LAGEN, gitter:GITTER_LAGEN,
                       tv:TV_LAGEN, papier:PAPIER_LAGEN, palette:PALETTE_LAGEN,
-                      schalter:SCHALT_LAGEN };
+                      schalter:SCHALT_LAGEN, kiste:KISTE_LAGEN };
 }
 
 
@@ -3219,6 +3499,32 @@ function battMesh(){
   g.add(led);
   return g;
 }
+/* Almond Water, Object 1. Eine halbliter-Flasche mit Schraubdeckel und
+   einem Etikett, das einmal herumgeht. Wer sie trinkt, haelt laenger
+   durch — in den Akten steht, die graue Sorte wirke wie ein
+   Energydrink, und das ist hier woertlich genommen. */
+function mandelMesh(){
+  const g = new THREE.Group();
+  /* Eine Literflasche, nicht die kleine: auf dem Boden einer dunklen
+     Halle geht alles unter, was kleiner ist als eine Hand. Das Band
+     liegt flach und faengt den Kegel mit der ganzen Flaeche, eine
+     schmale Flasche hat nur ihre Silhouette. */
+  const H = 0.285;
+  const koerper = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.050, H*0.74, 16, 1, true), MAT.mandelF);
+  koerper.position.y = H*0.37; g.add(koerper);
+  const schulter = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.047, H*0.16, 16, 1, true), MAT.mandelF);
+  schulter.position.y = H*0.82; g.add(schulter);
+  const hals = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, H*0.07, 12, 1, true), MAT.mandelF);
+  hals.position.y = H*0.935; g.add(hals);
+  const deckel = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.026, 14), MAT.mandelD);
+  deckel.position.y = H*0.985; g.add(deckel);
+  const boden = new THREE.Mesh(new THREE.CircleGeometry(0.050, 16), MAT.mandelF);
+  boden.rotation.x = Math.PI/2; boden.position.y = 0.0005; g.add(boden);
+  const etikett = new THREE.Mesh(new THREE.CylinderGeometry(0.0505, 0.0515, H*0.42, 18, 1, true), MAT.mandelL);
+  etikett.position.y = H*0.33; g.add(etikett);
+  return g;
+}
+
 /* Ein Platz in dieser Zelle, an den der Spieler auch herankommt. Bis
    hierher genügte die Zellenmitte als Rückfall, weil in der Halle nichts
    stand, was im Weg war. Seit Schränke, Kartons und Eimer eigene Klötze
@@ -3232,7 +3538,7 @@ function freierPlatz(c, y, streu){
   const p = m.clone();
   p.x += (rnd()-0.5)*streu; p.z += (rnd()-0.5)*streu;
   /* Frei genügt nicht — man muss auch hinkommen. */
-  const taugt = (q) => freeP(q.x, q.z) && istErreichbar(q.x, q.z);
+  const taugt = (q) => freeP(q.x, q.z) && istErreichbar(q.x, q.z) && !lochNah(q.x, q.z, 0.8);
   if(taugt(p)) return p;
   if(taugt(m)) return m;
   for(let r = 0.5; r <= CS*0.45; r += 0.35){
@@ -3250,6 +3556,7 @@ function freierPlatz(c, y, streu){
     for(let iz=0; iz<EG; iz++) for(let ix=0; ix<EG; ix++){
       if(!ERREICHT[iz*EG+ix]) continue;
       const qx = ix*EC, qz = iz*EC;
+      if(lochNah(qx, qz, 0.8)) continue;
       const d = (qx-m.x)*(qx-m.x) + (qz-m.z)*(qz-m.z);
       if(d < bd){ bd = d; best = [qx, qz]; }
     }
@@ -3267,6 +3574,21 @@ function freierPlatz(c, y, streu){
   for(const c of battCells){
     const m = battMesh(); m.rotation.y = rnd()*6.28;
     addItem('batt', m, freierPlatz(c, 0.03, 1.6));
+  }
+  const mandelCells = spreadCells(MAXMANDEL, 5, 5);
+  for(const c of mandelCells){
+    const m = mandelMesh(); m.rotation.y = rnd()*6.28;
+    addItem('mandel', m, freierPlatz(c, 0.0, 1.6));
+  }
+  /* Und auf der Insel in der Mitte jedes Pitfall-Saals das, wofuer man
+     hingegangen ist. Hier wird nicht gesucht und nicht geprueft: die
+     Insel ist frei, das ist der ganze Sinn der Stege. Wer es bis hierher
+     schafft, soll es auch vorfinden. */
+  for(const p of PITFALLS){
+    const b = battMesh(); b.rotation.y = rnd()*6.28;
+    addItem('batt', b, new THREE.Vector3(p.inselX - 0.34, 0.03, p.inselZ + 0.18));
+    const w = mandelMesh(); w.rotation.y = rnd()*6.28;
+    addItem('mandel', w, new THREE.Vector3(p.inselX + 0.30, 0.0, p.inselZ - 0.22));
   }
   // Das Originalfoto liegt am nachgebauten Ort
   const ph = new THREE.Group();
@@ -4579,6 +4901,7 @@ const S = {
   pos: new THREE.Vector3(),
   bob: 0, lastStep: 0, speed: 0, gait: 0, eyeY: CFG.eye, pusteLos: false,
   stamina: CFG.staminaMax, erschoepft: false,
+  mandel: 0,            // wie viele Flaschen Almond Water intus sind
   battery: 100,
   tapes: 0,
   hasPhoto: false,
@@ -4589,14 +4912,15 @@ const S = {
   tick: 0,
   clunk: 6,
   nearDoor: false,
+  fallT: 0, fallY: 0, fallTon: 0,
   deathDir: new THREE.Vector3()
 };
 S.pos.copy(cellCenter(startCell, CFG.eye));
-if(!freeP(S.pos.x, S.pos.z)){
+if(!freeP(S.pos.x, S.pos.z) || lochNah(S.pos.x, S.pos.z, 0.9)){
   outer:
   for(let r=1;r<6;r++) for(let a=0;a<12;a++){
     const x = S.pos.x + Math.cos(a/12*6.283)*r*0.5, z = S.pos.z + Math.sin(a/12*6.283)*r*0.5;
-    if(freeP(x,z)){ S.pos.x=x; S.pos.z=z; break outer; }
+    if(freeP(x,z) && !lochNah(x, z, 0.9)){ S.pos.x=x; S.pos.z=z; break outer; }
   }
 }
 S.yaw = S.yawT = rnd()*6.28;
@@ -4613,6 +4937,10 @@ function applyDifficulty(key){
   CFG.monHunt = d.hunt;      CFG.monSight = d.sight;
   CFG.monCone = d.cone;      CFG.monCatch = d.fang;
   CFG.staminaMax = d.stamina;CFG.staminaRegen = d.regen;
+  /* Was schon getrunken ist, bleibt getrunken — sonst verliert, wer
+     mitten im Spiel die Schwierigkeit umstellt, seine Flaschen. */
+  CFG.staminaMax   += (S.mandel || 0) * 4.0;
+  CFG.staminaRegen += (S.mandel || 0) * 0.22;
   CFG.drainNv = d.drainNv;
   CFG.dirMin = d.dirMin;     CFG.dirRnd = d.dirRnd;
   CFG.verlier = d.verlier;   CFG.steigerung = d.steigerung;
@@ -4736,6 +5064,21 @@ function checkItems(dt){
       } else if(it.kind === 'batt'){
         S.battery = Math.min(100, S.battery + CFG.batteryGain);
         toast('AKKU +' + CFG.batteryGain + '%', 2.0);
+      } else if(it.kind === 'mandel'){
+        /* Es fuellt die Puste nicht nur auf, es macht den Behaelter
+           groesser — sonst waere eine Flasche hinter einer so muehsamen
+           Passage nur ein zweiter Akku mit anderem Modell. Zwei Drittel
+           mehr Ausdauer je Flasche, und sie kommt auch schneller
+           zurueck; nach drei Flaschen ist Schluss, sonst rennt man am
+           Ende dauerhaft und die Gestalt hat keine Rolle mehr. */
+        if(S.mandel < 3){
+          S.mandel++;
+          CFG.staminaMax += 4.0;
+          CFG.staminaRegen += 0.22;
+        }
+        S.stamina = CFG.staminaMax;
+        S.erschoepft = false;
+        toast('ALMOND WATER\nDIE PUSTE REICHT JETZT WEITER', 3.2);
       } else if(it.kind === 'photo'){
         S.hasPhoto = true;
         toast('FOTO GEFUNDEN\nDER AUSGANG STEHT AUF DER RÜCKSEITE', 4.2);
@@ -4907,6 +5250,81 @@ function die(){
     SND.drone.gain.setTargetAtTime(0.0, SND.ctx.currentTime+3.2, 0.5);
   }
 }
+/* ---------- Der Sturz ----------
+   Was unter den Loechern liegt, steht in keiner Akte. Deshalb endet das
+   Band hier auch nicht mit einem Aufprall, sondern mit dem Fallen
+   selbst: die Decke entfernt sich, das Licht der Lampe findet keine
+   Wand mehr, und irgendwann ist nur noch Rauschen. */
+function sturz(){
+  if(S.phase !== 'play') return;
+  S.phase = 'faellt'; S.fallT = 0; S.fallY = S.eyeY; S.fallTon = 0;
+  musikStopp();
+  toastT = 0; toastEl.classList.remove('on');
+  if(navigator.vibrate) navigator.vibrate([0, 40, 60, 900]);
+  sturzTon();
+}
+const FALL = { kippen: 0.55, dunkel: 2.6, riss: 3.4, ende: 4.6 };
+function fallStep(dt){
+  S.fallT += dt;
+  const t = S.fallT;
+  /* Freier Fall, aber gebremst gezeichnet: die ersten Zehntel sind das,
+     was man spuert, danach zaehlt nur noch, dass es weitergeht. */
+  const v = Math.min(t*8.0, 11.5);
+  S.fallY -= v*dt;
+  const kippt = clamp(t/FALL.kippen, 0, 1);
+  const taumel = Math.min(t*0.9, 2.6);
+
+  camera.position.set(S.pos.x + Math.sin(t*2.1)*0.08*taumel, S.fallY,
+                      S.pos.z + Math.cos(t*1.7)*0.08*taumel);
+  /* Nicht senkrecht nach unten: dann zeigt die Lampe in den leeren
+     Schlund und man sieht nichts als Schwarz. Schraeg trifft ihr Kegel
+     die gegenueberliegende Wand, und die Absaetze ziehen vorbei. */
+  camera.rotation.set(clamp(S.pitch - kippt*0.76 - Math.sin(t*1.3)*0.10*taumel, -1.45, 1.2),
+                      S.yaw + Math.sin(t*0.8)*0.22*taumel,
+                      Math.sin(t*1.9)*0.30*taumel);
+  camera.fov = SICHT + Math.min(t*7, 16);
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+
+  /* Die Lampe faellt mit. Sie zeigt jetzt nach unten, und dort ist
+     nichts — genau das ist der Punkt. */
+  lampeSchritt(dt, false);
+  updateLights(dt, S.t, 1);
+
+  if(S.fallTon < 1 && t > 1.5){ S.fallTon = 1; if(navigator.vibrate) navigator.vibrate([0, 1200]); }
+
+  S.glitch = 0.10 + Math.min(t*0.22, 0.75);
+  postMat.uniforms.uRed.value = Math.max(0, 0.22 - t*0.5);
+  postMat.uniforms.uStatic.value = t > FALL.riss ? Math.min((t-FALL.riss)*1.4, 1)
+                                 : t < 0.12 ? 0.45 : 0;
+  postMat.uniforms.uFade.value = t > FALL.dunkel
+      ? Math.max(0, 1 - (t-FALL.dunkel)*1.25)
+      : Math.min(1, postMat.uniforms.uFade.value + dt*3);
+  if(t > FALL.ende && scEnd.classList.contains('hidden')){
+    endScreen('KEIN BODEN',
+      'Das Band laeuft weiter, aber es nimmt nichts mehr auf.<br>Wohin die Loecher fuehren, hat niemand aufgeschrieben.');
+  }
+}
+/* Fallgeraeusch: der Luftzug, der mit der Tiefe lauter wird, und
+   darunter ein Ton, der abwaerts wandert und nicht ankommt. */
+function sturzTon(){
+  const ac = SND.ctx;
+  if(!ac || !SND.on) return;
+  burst(3.2, 420, 0.30);
+  const o = ac.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(190, ac.currentTime);
+  o.frequency.exponentialRampToValueAtTime(26, ac.currentTime + 3.6);
+  const g = ac.createGain(); g.gain.value = 0;
+  g.gain.linearRampToValueAtTime(0.30, ac.currentTime + 0.25);
+  g.gain.setTargetAtTime(0.0, ac.currentTime + 3.0, 0.5);
+  o.connect(g); g.connect(SND.master);
+  o.start(); o.stop(ac.currentTime + 4.2);
+  SND.hiss.gain.setTargetAtTime(0.30, ac.currentTime + 0.4, 0.8);
+  SND.hiss.gain.setTargetAtTime(0.0,  ac.currentTime + 3.6, 0.5);
+  SND.hum.gain.setTargetAtTime(0.0,   ac.currentTime + 0.2, 0.4);
+  SND.drone.gain.setTargetAtTime(0.0, ac.currentTime + 0.2, 0.6);
+}
+
 function win(){
   if(S.phase !== 'play') return;
   S.phase = 'won'; S.endT = 0;
@@ -4972,6 +5390,13 @@ function step(dt){
   S.speed += (wanted - S.speed) * Math.min(dt*7, 1);
   const moved = S.speed > 0.03 ? movePlayer(dt, fwd, strafe, S.speed) : 0;
   const real  = dt > 0 ? moved/dt : 0;            // was tatsächlich zurückgelegt wurde
+
+  /* Unter dem Mittelpunkt ist nichts mehr. Geprueft wird nur dieser eine
+     Punkt und nicht der ganze Umfang: ein Steg ist 0,95 m breit, der
+     Spieler mit seinem Radius 0,80 m — wer darueber geht, haengt immer
+     ueber beiden Seiten, und wer bei jedem Ueberhang fiele, kaeme nie
+     bis zur Insel. */
+  if(istLoch(S.pos.x, S.pos.z)){ sturz(); return; }
 
   /* Der Verbrauch hing an `moved`: wer im Sprint frontal gegen eine Wand
      lief, kam auf 0 Bewegung — und füllte den Balken bei vollem Sprinttempo
@@ -5287,6 +5712,7 @@ function frame(){
   const dt = Math.min(clock.getDelta(), 0.05);
   if(S.phase === 'play') step(dt);
   else if(S.phase === 'dead') deathStep(dt);
+  else if(S.phase === 'faellt') fallStep(dt);
   else if(S.phase === 'won')  winStep(dt);
   else if(S.phase === 'menu' || S.phase === 'pause') return;   // Bild einfrieren, Akku sparen
   hudAcc += dt;
@@ -5589,6 +6015,20 @@ window.FT = {
                                        z:+v.z.toFixed(2), dreh:+v.dreh.toFixed(3)})); },
   kabelOrte(){ return KABEL.map(k => ({ x:+k.p[0].x.toFixed(1), z:+k.p[0].z.toFixed(1),
                                         lang:+((KABEL_GLIED-1)*k.L).toFixed(2) })); },
+  /* Die Pitfall-Saele: Lage, Stege, Insel — und ob ein Punkt im Loch
+     liegt. Ohne das muesste die Pruefung die Saat nachrechnen. */
+  pitfalls(){ return PITFALLS.map(p => ({ bx:p.bx, by:p.by,
+                 x0:+p.x0.toFixed(2), z0:+p.z0.toFixed(2),
+                 x1:+p.x1.toFixed(2), z1:+p.z1.toFixed(2),
+                 L:+p.L.toFixed(2), steg:+p.steg.toFixed(2), zellen:p.zellen,
+                 inselX:+p.inselX.toFixed(2), inselZ:+p.inselZ.toFixed(2) })); },
+  loch(x, z){ return istLoch(x, z); },
+  /* Genau hierhin, ohne auf eine Zellenmitte zu schnappen — auf einem
+     Steg von 0,95 m waere das Schnappen ein halber Saal daneben. */
+  setzGenau(x, z, g, n){ S.pos.x = x; S.pos.z = z;
+    if(g !== undefined) S.yaw = S.yawT = g;
+    if(n !== undefined) S.pitch = S.pitchT = n; },
+  fallen(){ sturz(); },
   /* Fuer die Pruefung der Todesfolge: sie steht ploetzlich davor,
      und die Folge laesst sich anhalten und abschreiten. */
   toeten(){ MON.pos.set(S.pos.x - Math.sin(S.yaw)*2.5, 0, S.pos.z - Math.cos(S.yaw)*2.5); die(); },
