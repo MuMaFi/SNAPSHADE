@@ -394,6 +394,25 @@ function labelTex(){
   return c;
 }
 
+/* Die Wand eines Schachts. Aus Gehhoehe sieht man von einem Loch nur
+   den obersten Meter — tiefer verdeckt die eigene Lochkante alles.
+   Ueber Helligkeit ist in diesem einen Meter keine Tiefe zu zeigen;
+   ueber Struktur schon. Also Schalungsfugen, alle siebzig Zentimeter
+   eine: drei davon im Blick, perspektivisch zusammenlaufend, und man
+   sieht sofort, dass es hinuntergeht und nicht bloss hinein. */
+function schachtTex(){
+  const w=64,h=256,c=cv(w,h),x=c.getContext('2d');
+  x.fillStyle='#8e887b'; x.fillRect(0,0,w,h);
+  for(let i=0;i<4;i++){
+    const y = i*64;
+    x.fillStyle='#4a453c'; x.fillRect(0, y, w, 3);        // die Fuge selbst
+    x.fillStyle='#a49c8c'; x.fillRect(0, y+3, w, 2);      // die Kante darunter faengt Licht
+    x.fillStyle='#6f6a5e'; x.fillRect(0, y+54, w, 10);    // und darueber liegt sie im Schatten
+  }
+  grain(x,w,h,14);
+  return c;
+}
+
 /* Das Etikett einer Flasche Almond Water. Es wickelt sich einmal um den
    Zylinder, also steht die Schrift zweimal darauf — sonst sieht man von
    der falschen Seite nur weisses Plastik. Grau, nuechtern, mit der
@@ -797,23 +816,30 @@ const MAT = {
      fällt von unten hinein und trifft auf Blech und Staub. */
   deckenloch: new THREE.MeshStandardMaterial({ color:0x0a0a0c, roughness:0.95,
                                           metalness:0.0, envMapIntensity:UMG*0.3 }),
-  /* Die Wand eines Schachts. Hinter dem Teppich steckt kein zweiter
-     Teppich, sondern roher Estrich mit der Kante des Unterbodens. Sie
-     muss hell genug sein, dass die Lampe darin eine Tiefe zeichnet —
-     ein ganz schwarzes Loch liest sich als Fehler in der Grafik, nicht
-     als Abgrund. */
-  schacht: new THREE.MeshStandardMaterial({ color:0x2e2b23, roughness:0.97,
+  /* Die Wand des Schachts: roher Estrich, und die Lampe findet ihn
+     auch. Man soll hinunterschauen und einen Tunnel sehen, keinen
+     schwarzen Fleck. Dass er trotzdem kein Ende hat, macht nicht das
+     Material, sondern die Farbe an den Ecken: sie laeuft nach unten
+     gegen Null aus. Was weiter unten liegt, ist dann dunkel, egal wie
+     hell man hineinleuchtet — auch mit Nachtsicht. */
+  schacht: new THREE.MeshStandardMaterial({ color:0xa29a8c, roughness:0.97,
+                                          map:fromCanvas(schachtTex(), 1, 9),
                                           normalMap:RAUHFASER,
-                                          normalScale:new THREE.Vector2(0.55, 0.55),
-                                          metalness:0.0, envMapIntensity:UMG*0.2 }),
-  /* Die obersten Zentimeter, wo der Teppich abgeschnitten ist und der
-     Estrich im Licht steht. Sie sind das Einzige, was ein Loch
-     ankuendigt: eine helle Linie, die im Lampenkegel aufblitzt, bevor
-     der Boden aufhoert. Ohne sie faellt man in ein Loch, das man nie
-     gesehen hat, und das ist keine schwierige Passage, sondern eine
-     unfaire. */
-  kragen: new THREE.MeshStandardMaterial({ color:0x8d8674, roughness:0.88,
-                                          metalness:0.0, envMapIntensity:UMG*0.9 }),
+                                          normalScale:new THREE.Vector2(0.65, 0.65),
+                                          vertexColors:true,
+                                          metalness:0.0, envMapIntensity:UMG*0.25 }),
+  /* Der Dunst, der tief im Schacht steht. Ein paar waagerechte Lagen,
+     einzeln kaum zu sehen, uebereinander dicht genug, dass darunter
+     nichts mehr zu erkennen ist. Dass es ein Standardmaterial ist und
+     kein Grundmaterial, ist der ganze Trick: der Dunst leuchtet nur
+     auf, wenn man mit der Lampe hineinhaelt. */
+  dunst: new THREE.MeshStandardMaterial({ color:0x8a857a, roughness:1.0, metalness:0,
+                                          transparent:true, opacity:0.24,
+                                          depthWrite:false, side:THREE.DoubleSide,
+                                          envMapIntensity:UMG*0.4 }),
+  /* Ganz unten der Abschluss, damit man an keiner Stelle aus dem
+     Schacht hinaussieht. Zu Gesicht bekommt ihn niemand. */
+  abgrund: new THREE.MeshBasicMaterial({ color:0x000000, fog:false }),
   /* Flecken, Ränder, Abriebspuren. In einer hellen Etage genügte ein
      Hauch; in einer dunklen sieht man sie nur im Lichtkegel, und dort
      müssen sie dann auch wirklich da sein. Ein Raum ohne Gebrauchsspuren
@@ -966,22 +992,25 @@ LM.vz = LM.by*CS + CS/2;
    besteht, zwischen denen nur schmale Stege stehen. Wohin sie fuehren,
    weiss niemand. Wer hineinfaellt, wird nicht wiedergesehen — das ist
    das Einzige, worin sich alle Berichte einig sind.
-   Hier ist es ein Saal je Etage, manchmal zwei, und keine zwei sind
-   gleich: mal drei Zellen im Quadrat, mal vier, und die Stege mal
-   breiter, mal so schmal, dass man den Schritt setzen muss. Innen
-   ohne Wand und ohne Pfeiler, in der Mitte eine Insel. Auf sie kommt
-   nur, wer aufpasst, wohin er tritt — und genau deshalb liegt dort
-   etwas, das man haben will. */
-const PF_MAX = 4;                    // so gross kann ein Saal werden
+   Hier ist es ein grosser Saal je Etage, selten zwei: fuenf oder sechs
+   Zellen im Quadrat, also ueber zwanzig Meter, und darin nicht acht
+   Loecher, sondern vierundzwanzig oder achtundvierzig. Die einzelnen
+   Felder sind klein, die Stege dazwischen schmaler als der Spieler
+   breit ist, und bis zur Insel in der Mitte sind es zwei oder drei
+   davon. Das ist der Punkt: nicht ein Loch umgehen, sondern den Weg
+   ueber ein Netz aus Stegen finden und dabei jeden Schritt setzen.
+   Innen ohne Wand und ohne Pfeiler. Auf die Insel kommt nur, wer
+   aufpasst — und genau deshalb liegt dort etwas, das man haben will. */
+const PF_MAX = 6;                    // so gross kann ein Saal werden
 const PITFALLS  = [];
 {
-  const wieviele = 1 + (rnd() < 0.55 ? 1 : 0);
+  const wieviele = 1 + (rnd() < 0.30 ? 1 : 0);
   for(let n=0; n<wieviele; n++){
-    /* Je groesser der Saal, desto laenger die Loecher — die Stege
-       bleiben schmal, sonst waere die Passage bei vier Zellen leichter
-       statt schwerer. */
-    const PF_ZELLEN = rnd() < 0.45 ? 4 : 3;
-    const PF_STEG   = 0.82 + rnd()*0.34;
+    /* Das Raster ist immer ungerade, sonst gaebe es kein mittleres
+       Feld und damit keine Insel. */
+    const PF_ZELLEN = 5 + (rnd() < 0.5 ? 1 : 0);
+    const PF_RASTER = rnd() < 0.5 ? 5 : 7;
+    const PF_STEG   = 0.70 + rnd()*0.26;
     let bx = -1, by = -1;
     for(let v=0; v<400 && bx < 0; v++){
       const tx = 1 + ri(G - PF_MAX - 1), ty = 1 + ri(G - PF_MAX - 1);
@@ -1004,18 +1033,20 @@ const PITFALLS  = [];
       if(y > by) wallHz[hi(x,y)] = 0;
     }
     const x0 = bx*CS, z0 = by*CS, w = PF_ZELLEN*CS;
-    /* Drei mal drei Felder, vier Stege dazwischen. Das mittlere Feld
-       ist kein Loch, sondern die Insel. */
-    const L = (w - 4*PF_STEG) / 3;
+    /* N mal N Felder, N+1 Stege dazwischen. Das mittlere Feld ist kein
+       Loch, sondern die Insel. */
+    const L = (w - (PF_RASTER+1)*PF_STEG) / PF_RASTER;
+    const mitte = (PF_RASTER-1)/2;
     const loecher = [];
-    for(let j=0;j<3;j++) for(let i=0;i<3;i++){
-      if(i === 1 && j === 1) continue;
+    for(let j=0;j<PF_RASTER;j++) for(let i=0;i<PF_RASTER;i++){
+      if(i === mitte && j === mitte) continue;
       const lx = x0 + PF_STEG + i*(L + PF_STEG), lz = z0 + PF_STEG + j*(L + PF_STEG);
       loecher.push([lx, lz, lx + L, lz + L]);
     }
-    PITFALLS.push({ bx, by, x0, z0, x1: x0 + w, z1: z0 + w, L, steg: PF_STEG, zellen: PF_ZELLEN, loecher,
-                    inselX: x0 + PF_STEG + (L + PF_STEG) + L/2,
-                    inselZ: z0 + PF_STEG + (L + PF_STEG) + L/2 });
+    PITFALLS.push({ bx, by, x0, z0, x1: x0 + w, z1: z0 + w, L, steg: PF_STEG,
+                    zellen: PF_ZELLEN, raster: PF_RASTER, loecher,
+                    inselX: x0 + PF_STEG + mitte*(L + PF_STEG) + L/2,
+                    inselZ: z0 + PF_STEG + mitte*(L + PF_STEG) + L/2 });
   }
 }
 /* Steht hier ein Fuss noch auf etwas? Geprueft wird der Mittelpunkt,
@@ -1499,39 +1530,85 @@ const floorM = new THREE.Mesh(
   MAT.floor);
 floorM.receiveShadow = true; scene.add(floorM);
 
-/* Unter jedem Loch ein Schacht: vier Innenwaende und ein Grund so tief,
-   dass die Lampe ihn nicht mehr erreicht. Eine umgestuelpte Kiste tut
-   das in einem Stueck — ihre Deckflaeche liegt genau in der Bodenebene
-   und zeigt nach unten, wird also von oben gar nicht gezeichnet. Man
-   schaut hinein, nicht darauf. */
-/* Sechsundzwanzig Meter, und alle drei Meter ein Absatz: das ist die
-   Hoehe von acht Geschossen, und genau darum geht es. Ein glatter
-   Schacht zeigt beim Fallen gar nichts — eine Wand ohne Merkmal sieht
-   stehend aus, egal wie schnell man daran vorbeisaust. Die Absaetze
-   sind das, was vorbeizieht. */
-const SCHACHT_T = 58.0, KRAGEN_H = 0.17, ABSATZ = 3.05;
+/* Unter jedem Loch ein Schacht, der nach unten offen bleibt: vier
+   Waende mit Geschossabsaetzen, darunter ein paar Lagen Dunst, und
+   ganz unten, viel zu tief fuer jedes Auge, ein Abschluss.
+   Keine Oberseite — die waere beim Fallen ein Deckel ueber dem Kopf,
+   und gerade das Loch ueber einem ist das, was man dort unten noch
+   sieht: ein helles Viereck, das kleiner wird.
+   Die Waende sind fein genug unterteilt, dass die Farbe an ihren Ecken
+   einen Verlauf tragen kann: oben voll, bei sechzehn Metern bei Null.
+   Deshalb sieht man einen Tunnel und trotzdem kein Ende. */
+/* Der Verlauf faellt nicht gerade ab, sondern wie Nebel: schnell in
+   den ersten Metern, danach immer langsamer, und nie ganz auf Null.
+   Ein gerader Verlauf hat beide Male danebengelegen — mit flacher
+   Neigung sah das Loch aus wie eine gemauerte Wanne, mit steiler wie
+   ein zugeklebtes Rechteck. Was man will, ist das, was ein Blick in
+   einen tiefen Schacht wirklich macht: die Wand ist an der Kante
+   deutlich, zwei Meter tiefer ahnt man sie, und ab fuenf ist sie weg,
+   ohne dass man sagen koennte, wo genau. */
+/* Die obere Wand ist sechs Meter hoch, und die Fugentextur wiederholt
+   sich darauf neunmal — das sind siebzig Zentimeter je Geschosslage.
+   Der Verlauf laeuft etwas sanfter aus, sonst waere die zweite Fuge
+   schon schwarz und die Flucht nicht zu sehen. Weiter unten braucht
+   es weder Segmente noch Fugen: dort ist nichts mehr zu sehen, und
+   bei achtundvierzig Loechern zahlt sich jedes gesparte Dreieck
+   achtundvierzigmal aus. */
+const SCHACHT_T = 45.0, OBEN_H = 6.0, DUNST_WEG = 1.30;
 if(PITFALLS.length){
-  const tief = [], kragen = [];
+  const teile = [], weiss = new THREE.Color(1,1,1);
+  const dunstT = [], grundT = [];
   for(const p of PITFALLS) for(const l of p.loecher){
     const b = l[2]-l[0], t = l[3]-l[1], mx = (l[0]+l[2])/2, mz = (l[1]+l[3])/2;
-    tief.push([umgestuelpt(new THREE.BoxGeometry(b, SCHACHT_T, t)),
-               lage(mx, -KRAGEN_H - SCHACHT_T/2, mz)]);
-    /* Der Kragen sitzt eine Spur enger als das Loch, sonst streiten
-       sich seine Flaechen mit denen des Schachts um dieselbe Ebene und
-       das Bild flimmert. */
-    kragen.push([umgestuelpt(new THREE.BoxGeometry(b-0.004, KRAGEN_H, t-0.004)),
-                 lage(mx, -KRAGEN_H/2, mz)]);
-    /* Nur die obersten zwanzig Meter bekommen Absaetze. Tiefer ist das
-       Bild laengst ausgeblendet, und was niemand sieht, muss auch
-       nicht gezeichnet werden. */
-    for(let y = -ABSATZ; y > -20.0; y -= ABSATZ)
-      kragen.push([umgestuelpt(new THREE.BoxGeometry(b-0.05, 0.13, t-0.05)),
-                   lage(mx, y, mz)]);
+    /* Die Wand kommt in zwei Stuecken. Das obere ist zwoelf Meter hoch
+       und fein unterteilt, denn dort passiert der Verlauf; das untere
+       reicht bis ganz hinunter und braucht kein einziges Segment mehr,
+       weil es ohnehin schwarz ist. Eine einzige Wand ueber
+       hundertsechzig Meter haette Stufen von vier Metern gehabt — der
+       Verlauf waere darin gar nicht vorgekommen. */
+    const uH = SCHACHT_T - OBEN_H, uY = -OBEN_H - uH/2, oY = -OBEN_H/2;
+    const seiten = [[b, mx, l[1], 0], [b, mx, l[3], Math.PI],
+                    [t, l[0], mz, Math.PI/2], [t, l[2], mz, -Math.PI/2]];
+    for(const [breite, sx, sz, ry] of seiten){
+      const quer = (ry === 0 || ry === Math.PI);
+      teile.push([new THREE.PlaneGeometry(breite, OBEN_H, 1, 20),
+                  lage(quer ? sx : sx, oY, quer ? sz : sz, 0, ry, 0), weiss]);
+      teile.push([new THREE.PlaneGeometry(breite, uH, 1, 1),
+                  lage(sx, uY, sz, 0, ry, 0), weiss]);
+    }
+    /* Und der Dunst: vier Lagen, die sich von oben zu einer dichten
+       Flaeche addieren und den Grund schlucken. */
+    /* Der Dunst steht genau dort, wo die Wand sich verliert — tiefer
+       waere er nie zu sehen, hoeher saehe er aus wie ein Deckel. */
+    /* Drei Lagen statt fuenf: bei achtundvierzig Loechern kostet jede
+       weitere Lage mehr, als sie an Dichte bringt. */
+    for(let k=0; k<3; k++){
+      const g = new THREE.PlaneGeometry(b-0.02, t-0.02); g.rotateX(-Math.PI/2);
+      dunstT.push([g, lage(mx, -2.6 - k*1.15, mz)]);
+    }
+    const gg = new THREE.PlaneGeometry(b, t); gg.rotateX(-Math.PI/2);
+    grundT.push([gg, lage(mx, -SCHACHT_T, mz)]);
   }
-  const m1 = new THREE.Mesh(verschmelze(tief), MAT.schacht);
-  m1.name = 'schaechte'; scene.add(m1);
-  const m2 = new THREE.Mesh(verschmelze(kragen), MAT.kragen);
-  m2.name = 'lochkanten'; m2.receiveShadow = quality.shadows; scene.add(m2);
+  const geo = verschmelze(teile);
+  const P = geo.attributes.position, C = geo.attributes.color;
+  for(let i=0;i<P.count;i++){
+    const k = Math.exp(-Math.max(0, -P.getY(i) - 0.28) / DUNST_WEG);
+    C.setXYZ(i, k, k, k);
+  }
+  const m = new THREE.Mesh(geo, MAT.schacht);
+  m.name = 'schaechte'; m.castShadow = false; m.receiveShadow = quality.shadows;
+  scene.add(m);
+
+  const d = new THREE.Mesh(verschmelze(dunstT), MAT.dunst);
+  d.name = 'dunst'; d.renderOrder = 2;
+  d.castShadow = d.receiveShadow = false;
+  scene.add(d);
+
+  /* Der Abschluss ganz unten, schwarz und ohne Nebel: nur dafuer da,
+     dass der Blick nirgends aus dem Schacht hinausfaellt. */
+  const gr = new THREE.Mesh(verschmelze(grundT), MAT.abgrund);
+  gr.name = 'schachtgrund'; gr.castShadow = gr.receiveShadow = false;
+  scene.add(gr);
 }
 
 const ceilM = new THREE.Mesh(new THREE.PlaneGeometry(SPAN,SPAN), MAT.ceil);
@@ -1746,6 +1823,13 @@ const LICHTINSELN = [];
     LICHTINSELN.push({ x, z, r:7.5+rnd()*5.5 });
     i++;
   }
+  /* Ueber jedem Pitfall-Saal brennt etwas, aber nur ueber seiner Mitte.
+     Das gibt dem Saal die Form, die er braucht: die Insel liegt im
+     Licht, der Weg dorthin im Dunkeln, und wer faellt, sieht beim
+     Hinabstuerzen das helle Viereck ueber sich kleiner werden. Ohne
+     diese Leuchte waere der Sturz von der ersten Sekunde an einfach
+     schwarz, und das waere kein Schrecken, sondern ein Bildausfall. */
+  for(const p of PITFALLS) LICHTINSELN.push({ x:p.inselX, z:p.inselZ, r:8.0+rnd()*2.5 });
 }
 const imLicht = (x,z) => LICHTINSELN.some(d => (x-d.x)**2 + (z-d.z)**2 < d.r*d.r);
 /* Außerhalb der Inseln ist der Strom weg, und zwar ganz. Vorher glomm
@@ -5263,46 +5347,64 @@ function sturz(){
   if(navigator.vibrate) navigator.vibrate([0, 40, 60, 900]);
   sturzTon();
 }
-const FALL = { kippen: 0.55, dunkel: 2.6, riss: 3.4, ende: 4.6 };
+/* Zehn Sekunden. Das ist lang fuer ein Spiel und kurz fuer das, was
+   hier passiert: wer faellt, faellt nicht in einen Keller, sondern in
+   etwas, das keinen Grund hat. Deshalb kommt kein Aufprall — das Band
+   hoert einfach irgendwann auf mitzuschreiben. */
+const FALL = { kippen: 0.32, dreh: 1.15, dunkel: 7.40, riss: 8.60, ende: 10.20 };
 function fallStep(dt){
   S.fallT += dt;
   const t = S.fallT;
-  /* Freier Fall, aber gebremst gezeichnet: die ersten Zehntel sind das,
-     was man spuert, danach zaehlt nur noch, dass es weitergeht. */
-  const v = Math.min(t*8.0, 11.5);
+  /* Die erste Sekunde faellt man langsam — nicht aus Physik, sondern
+     damit das Loch ueber einem lange genug gross bleibt, um es zu
+     erkennen. Danach steigt die Geschwindigkeit weiter, lange nachdem
+     ohnehin nichts mehr zu sehen ist. Man hoert sie. */
+  const v = t < 1.0 ? t*4.2 : Math.min(4.2 + (t-1.0)*9.5, 32.0);
   S.fallY -= v*dt;
-  const kippt = clamp(t/FALL.kippen, 0, 1);
-  const taumel = Math.min(t*0.9, 2.6);
 
-  camera.position.set(S.pos.x + Math.sin(t*2.1)*0.08*taumel, S.fallY,
-                      S.pos.z + Math.cos(t*1.7)*0.08*taumel);
-  /* Nicht senkrecht nach unten: dann zeigt die Lampe in den leeren
-     Schlund und man sieht nichts als Schwarz. Schraeg trifft ihr Kegel
-     die gegenueberliegende Wand, und die Absaetze ziehen vorbei. */
-  camera.rotation.set(clamp(S.pitch - kippt*0.76 - Math.sin(t*1.3)*0.10*taumel, -1.45, 1.2),
-                      S.yaw + Math.sin(t*0.8)*0.22*taumel,
-                      Math.sin(t*1.9)*0.30*taumel);
-  camera.fov = SICHT + Math.min(t*7, 16);
+  const schreck = clamp(t/FALL.kippen, 0, 1);
+  const dreht   = clamp((t-FALL.kippen)/FALL.dreh, 0, 1);
+  const weich   = dreht*dreht*(3 - 2*dreht);
+  const taumel  = Math.min(0.35 + t*0.42, 2.4);
+
+  /* Erst reisst es den Blick nach unten, dann dreht einen das Fallen
+     auf den Ruecken — und dort oben steht noch das Loch, durch das man
+     gekommen ist. Es wird kleiner. Das ist das Letzte, was zu sehen
+     ist, und es soll zu sehen sein. */
+  const nick = clamp(S.pitch - schreck*0.92 + weich*1.95, -1.42, 1.34);
+
+  camera.position.set(S.pos.x + Math.sin(t*1.9)*0.07*taumel, S.fallY,
+                      S.pos.z + Math.cos(t*1.5)*0.07*taumel);
+  camera.rotation.set(nick + Math.sin(t*1.25)*0.055*taumel,
+                      S.yaw + t*0.21 + Math.sin(t*0.7)*0.18*taumel,
+                      Math.sin(t*1.7)*0.26*taumel);
+  camera.fov = SICHT + Math.min(t*4.5, 19);
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
 
-  /* Die Lampe faellt mit. Sie zeigt jetzt nach unten, und dort ist
-     nichts — genau das ist der Punkt. */
+  /* Die Lampe faellt mit und findet nichts mehr. Dass sie noch an ist,
+     merkt man nur daran, dass trotzdem alles schwarz bleibt. */
   lampeSchritt(dt, false);
   updateLights(dt, S.t, 1);
 
-  if(S.fallTon < 1 && t > 1.5){ S.fallTon = 1; if(navigator.vibrate) navigator.vibrate([0, 1200]); }
+  if(S.fallTon < 1 && t > 2.2){ S.fallTon = 1; if(navigator.vibrate) navigator.vibrate([0, 2600]); }
+  if(S.fallTon < 2 && t > 6.0){ S.fallTon = 2; if(navigator.vibrate) navigator.vibrate([0, 2000]); }
 
-  S.glitch = 0.10 + Math.min(t*0.22, 0.75);
+  /* Das Band haelt den Sturz nicht aus: je laenger er dauert, desto
+     mehr zerfaellt das Bild. Ohne das waeren sieben Sekunden Schwarz
+     nicht gruselig, sondern einfach nichts. */
+  S.glitch = 0.12 + Math.min(t*0.11, 0.80);
   postMat.uniforms.uRed.value = Math.max(0, 0.22 - t*0.5);
-  postMat.uniforms.uStatic.value = t > FALL.riss ? Math.min((t-FALL.riss)*1.4, 1)
-                                 : t < 0.12 ? 0.45 : 0;
+  postMat.uniforms.uStatic.value =
+      t < 0.14 ? 0.45
+    : t > FALL.riss ? Math.min((t-FALL.riss)*1.2, 1)
+    : Math.min(Math.max(0, t-3.0)*0.045, 0.22);
   postMat.uniforms.uFade.value = t > FALL.dunkel
-      ? Math.max(0, 1 - (t-FALL.dunkel)*1.25)
+      ? Math.max(0, 1 - (t-FALL.dunkel)*0.84)
       : Math.min(1, postMat.uniforms.uFade.value + dt*3);
   if(t > FALL.ende && scEnd.classList.contains('hidden')){
     endScreen('KEIN BODEN',
-      'Das Band laeuft weiter, aber es nimmt nichts mehr auf.<br>Wohin die Loecher fuehren, hat niemand aufgeschrieben.');
+      'Das Band laeuft weiter und nimmt nichts mehr auf.<br>Wohin die Loecher fuehren, hat niemand aufgeschrieben — und niemand ist zurueckgekommen, um es zu sagen.');
   }
 }
 /* Fallgeraeusch: der Luftzug, der mit der Tiefe lauter wird, und
@@ -5310,17 +5412,21 @@ function fallStep(dt){
 function sturzTon(){
   const ac = SND.ctx;
   if(!ac || !SND.on) return;
-  burst(3.2, 420, 0.30);
+  /* Der Luftzug wird nicht leiser, er wird lauter — zehn Sekunden
+     lang, und dann hoert er mittendrin auf. */
+  burst(9.6, 430, 0.34);
   const o = ac.createOscillator(); o.type = 'sine';
-  o.frequency.setValueAtTime(190, ac.currentTime);
-  o.frequency.exponentialRampToValueAtTime(26, ac.currentTime + 3.6);
+  o.frequency.setValueAtTime(205, ac.currentTime);
+  o.frequency.exponentialRampToValueAtTime(14, ac.currentTime + 9.4);
   const g = ac.createGain(); g.gain.value = 0;
-  g.gain.linearRampToValueAtTime(0.30, ac.currentTime + 0.25);
-  g.gain.setTargetAtTime(0.0, ac.currentTime + 3.0, 0.5);
+  g.gain.linearRampToValueAtTime(0.26, ac.currentTime + 0.3);
+  g.gain.linearRampToValueAtTime(0.40, ac.currentTime + 6.5);
+  g.gain.setTargetAtTime(0.0, ac.currentTime + 8.8, 0.45);
   o.connect(g); g.connect(SND.master);
-  o.start(); o.stop(ac.currentTime + 4.2);
-  SND.hiss.gain.setTargetAtTime(0.30, ac.currentTime + 0.4, 0.8);
-  SND.hiss.gain.setTargetAtTime(0.0,  ac.currentTime + 3.6, 0.5);
+  o.start(); o.stop(ac.currentTime + 10.4);
+  SND.hiss.gain.setTargetAtTime(0.26, ac.currentTime + 0.4, 0.8);
+  SND.hiss.gain.setTargetAtTime(0.44, ac.currentTime + 5.0, 1.6);
+  SND.hiss.gain.setTargetAtTime(0.0,  ac.currentTime + 9.2, 0.5);
   SND.hum.gain.setTargetAtTime(0.0,   ac.currentTime + 0.2, 0.4);
   SND.drone.gain.setTargetAtTime(0.0, ac.currentTime + 0.2, 0.6);
 }
@@ -6021,6 +6127,7 @@ window.FT = {
                  x0:+p.x0.toFixed(2), z0:+p.z0.toFixed(2),
                  x1:+p.x1.toFixed(2), z1:+p.z1.toFixed(2),
                  L:+p.L.toFixed(2), steg:+p.steg.toFixed(2), zellen:p.zellen,
+                 raster:p.raster, loecher:p.loecher.length,
                  inselX:+p.inselX.toFixed(2), inselZ:+p.inselZ.toFixed(2) })); },
   loch(x, z){ return istLoch(x, z); },
   /* Genau hierhin, ohne auf eine Zellenmitte zu schnappen — auf einem
@@ -6029,6 +6136,9 @@ window.FT = {
     if(g !== undefined) S.yaw = S.yawT = g;
     if(n !== undefined) S.pitch = S.pitchT = n; },
   fallen(){ sturz(); },
+  /* Die Folge abschreiten, ohne sie in Echtzeit abzuwarten: unter
+     SwiftShader dauern zehn Sekunden Spielzeit ueber zwei Minuten. */
+  fallZeit(t){ S.fallT = t; S.fallTon = 9; },
   /* Fuer die Pruefung der Todesfolge: sie steht ploetzlich davor,
      und die Folge laesst sich anhalten und abschreiten. */
   toeten(){ MON.pos.set(S.pos.x - Math.sin(S.yaw)*2.5, 0, S.pos.z - Math.cos(S.yaw)*2.5); die(); },
