@@ -354,6 +354,33 @@ function saumAlpha(){
   }
   return c;
 }
+/* Die dunkle Kante, wo der Boden an die Wand stoesst. Dort kommt kaum
+   Licht hin, dort sammelt sich der Staub, und dort ist nie jemand
+   gelaufen — in jedem Innenraum ist das die dunkelste Linie im Bild.
+   Die Maske ist zur Mitte hin dicht und zu beiden Raendern aus: so
+   liegt der Streifen mittig ueber der Wandlinie, egal von welcher
+   Seite man kommt, und die Haelfte, die im Mauerwerk steckt, sieht
+   ohnehin niemand. */
+function kantenAlpha(){
+  const w=64, h=128, c=cv(w,h), x=c.getContext('2d');
+  x.fillStyle='#000'; x.fillRect(0,0,w,h);
+  const g = x.createLinearGradient(0,0,0,h);
+  g.addColorStop(0,    'rgba(255,255,255,0)');
+  g.addColorStop(0.42, 'rgba(255,255,255,0.52)');
+  g.addColorStop(0.5,  'rgba(255,255,255,0.72)');
+  g.addColorStop(0.58, 'rgba(255,255,255,0.52)');
+  g.addColorStop(1,    'rgba(255,255,255,0)');
+  x.fillStyle=g; x.fillRect(0,0,w,h);
+  /* Nicht ueberall gleich: sonst ist es eine Leiste. */
+  x.globalCompositeOperation='destination-out';
+  for(let i=0;i<22;i++){
+    const px=Math.random()*w, py=h/2+(Math.random()-0.5)*h*0.5, r=5+Math.random()*16;
+    const gg=x.createRadialGradient(px,py,0,px,py,r);
+    gg.addColorStop(0,'rgba(0,0,0,0.85)'); gg.addColorStop(1,'rgba(0,0,0,0)');
+    x.fillStyle=gg; x.beginPath(); x.arc(px,py,r,0,7); x.fill();
+  }
+  return c;
+}
 function labelTex(){
   const w=256,h=160,c=cv(w,h),x=c.getContext('2d');
   x.fillStyle='#141210'; x.fillRect(0,0,w,h);
@@ -594,6 +621,7 @@ const floorMap = BODEN.farbe;
 const stainMap = new THREE.CanvasTexture(stainAlpha());
 const laeuferMap = new THREE.CanvasTexture(laeuferAlpha());
 const saumMap = new THREE.CanvasTexture(saumAlpha());
+const kantenMap = new THREE.CanvasTexture(kantenAlpha());
 /* Die Faserkarte darf dichter kacheln als die Farbe: eine Normalenkarte
    hat ihr eigenes Raster, und die Unebenheit soll fein sein, nicht so
    grob wie das Tapetenmuster. */
@@ -763,6 +791,16 @@ const MAT = {
                                           alphaMap:saumMap, transparent:true,
                                           depthWrite:false, polygonOffset:true,
                                           polygonOffsetFactor:-3, polygonOffsetUnits:-3 }),
+  /* Die Kante zwischen Boden und Wand, und die Bahnen, die das Gehen
+     in den Teppich getreten hat. */
+  kante: new THREE.MeshStandardMaterial({ color:0x15120b, roughness:0.95, metalness:0,
+                                          alphaMap:kantenMap, transparent:true,
+                                          depthWrite:false, polygonOffset:true,
+                                          polygonOffsetFactor:-3, polygonOffsetUnits:-3 }),
+  spur:  new THREE.MeshStandardMaterial({ color:0x1e1a11, roughness:0.98, metalness:0,
+                                          alphaMap:stainMap, transparent:true, opacity:0.72,
+                                          depthWrite:false, polygonOffset:true,
+                                          polygonOffsetFactor:-2, polygonOffsetUnits:-2 }),
   slat:  new THREE.MeshStandardMaterial({ map:fromCanvas(slatTex(),4,1), roughness:0.85, metalness:0.05 }),
   rail:  new THREE.MeshStandardMaterial({ color:0xb99a52, roughness:0.5, metalness:0.1 }),
   rad:   new THREE.MeshStandardMaterial({ color:0xc9c2a4, roughness:0.6, metalness:0.3 }),
@@ -2584,8 +2622,29 @@ for(let i=0;i<Math.round(G*G/3.2*quality.anzahl);i++){   // mehr Spuren: man sie
            w[1] + (quer ? seite : (rnd()-0.5)*CS*0.5),
            0, w[2] + (seite<0 ? Math.PI : 0), 0)]);
   }
+  /* Die dunkle Linie am Wandfuss. Ein Streifen je Wandstueck, mittig
+     auf der Wandlinie — die Haelfte steckt im Mauerwerk und wird davon
+     verdeckt, also stimmt es von beiden Seiten. */
+  const kantenT = [];
+  for(const w of segs){
+    const g = new THREE.PlaneGeometry(CS + 0.04, 1.15);
+    g.rotateX(-Math.PI/2);
+    kantenT.push([g, lage(w[0], 0.007, w[1], 0, w[2], 0)]);
+  }
+  /* Und die Bahnen, die das Gehen in den Teppich getreten hat: breit,
+     weich, in der Mitte der Gaenge. */
+  const spurT = [];
+  for(let i=0, n=Math.round(60*quality.anzahl); i<n; i++){
+    const c = pick(FREE);
+    const g = new THREE.PlaneGeometry(1.8 + rnd()*2.6, 1.8 + rnd()*2.6);
+    g.rotateX(-Math.PI/2);
+    spurT.push([g, lage((c%G)*CS + CS/2 + (rnd()-0.5)*2.6, 0.009,
+                        ((c/G)|0)*CS + CS/2 + (rnd()-0.5)*2.6, 0, rnd()*6.28, 0)]);
+  }
   for(const [teile, mat, name] of [[laeuferT, MAT.laeufer, 'laeufer'],
-                                   [saumT,    MAT.saum,    'saum']]){
+                                   [saumT,    MAT.saum,    'saum'],
+                                   [kantenT,  MAT.kante,   'kante'],
+                                   [spurT,    MAT.spur,    'spur']]){
     if(!teile.length) continue;
     const m = new THREE.Mesh(verschmelze(teile), mat);
     m.name = name; m.renderOrder = 1;
