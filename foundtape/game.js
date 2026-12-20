@@ -1082,6 +1082,97 @@ function lochNah(x, z, rand){
   return false;
 }
 
+/* ---------- Das Atrium und seine Empore ----------
+   Vierhundert Zellen, alle gleich hoch, alle gleich flach: genau das ist
+   es, was eine solche Halle nach zehn Minuten langweilig macht. Also gibt
+   es einmal je Etage eine Stelle, an der die Rasterdecke fehlt und der
+   Raum doppelt so hoch wird — und darin einen Klotz, auf den man hinauf
+   kann. Oben liegt etwas, unten steht die Gestalt und kommt nicht nach.
+   Gross wird die Karte davon nicht: vier mal vier Zellen, mitten in dem,
+   was ohnehin schon da ist. Es ist kein zweites Stockwerk ueber der
+   ganzen Etage — ein solches waere die doppelte Karte und am Ende
+   dieselbe Halle zweimal —, sondern eine einzige Empore. Gerade deshalb
+   faellt sie auf: es gibt sie genau einmal. */
+const AT_Z = 4;                       // Kantenlaenge des Atriums in Zellen
+const ATRIUM_H = WH*2;                // doppelt so hoch wie der Rest
+const EMP_H = 2.60;                   // so hoch liegt die Empore
+/* Zwei Meter sechzig breit, und das ist nicht grosszuegig gemeint: das
+   Hindernisraster hat Felder von einem halben Meter und blaeht jeden
+   Klotz bis zur naechsten Feldkante auf. Ein Schacht von anderthalb
+   Metern war darin dicht — begehbar fuer den Spieler, der gegen die
+   echten Kanten prueft, aber nicht fuer alles, was sich auf das Raster
+   verlaesst. Breit ist hier also die Bedingung und nicht der Luxus. */
+const TR_B = 2.60;                    // Breite des Treppenschachts
+const TR_T = CS;                      // so weit schneidet er in den Klotz
+let ATRIUM = null;
+{
+  for(let v=0; v<500 && !ATRIUM; v++){
+    const bx = 1 + ri(G - AT_Z - 1), by = 1 + ri(G - AT_Z - 1);
+    /* Nicht ueber die Landmarke, nicht ueber einen Pitfall-Saal: jede
+       dieser Stellen ist fuer sich gemeint, und zwei davon
+       uebereinander ergaeben keine dritte, sondern Matsch. */
+    if(Math.abs(bx - LM.bx) < AT_Z + 2 && Math.abs(by - LM.by) < AT_Z + 2) continue;
+    let gut = true;
+    for(const p of PITFALLS)
+      if(bx < p.bx + p.zellen + 1 && bx + AT_Z + 1 > p.bx &&
+         by < p.by + p.zellen + 1 && by + AT_Z + 1 > p.by) gut = false;
+    if(!gut) continue;
+    const x0 = bx*CS, z0 = by*CS, w = AT_Z*CS;
+    /* Der Klotz steht mittig und laesst rundherum eine ganze Zelle Gang
+       frei — breit genug, dass man bequem um ihn herumkommt, schmal
+       genug, dass er den Saal auch wirklich fuellt. */
+    const kx0 = x0 + CS, kz0 = z0 + CS, kx1 = x0 + w - CS, kz1 = z0 + w - CS;
+    ATRIUM = { bx, by, x0, z0, x1: x0 + w, z1: z0 + w,
+               kx0, kz0, kx1, kz1,
+               tx0: (kx0 + kx1)/2 - TR_B/2,
+               tx1: (kx0 + kx1)/2 + TR_B/2,
+               tz1: kz0 + TR_T };
+  }
+  if(ATRIUM){
+    /* Innen ausraeumen, genau wie im Pitfall-Saal: ein Saal ist ein Saal
+       und kein Gitter aus Kammern. Die Aussenwaende bleiben stehen,
+       soweit das Labyrinth welche vorgesehen hat — wo keine steht, geht
+       man eben hinein. */
+    for(let y=ATRIUM.by; y<ATRIUM.by+AT_Z; y++) for(let x=ATRIUM.bx; x<ATRIUM.bx+AT_Z; x++){
+      blocked[idx(x,y)] = 0;
+      if(x > ATRIUM.bx) wallV[vi(x,y)] = 0;
+      if(y > ATRIUM.by) wallHz[hi(x,y)] = 0;
+    }
+  }
+}
+/* Der Klotz, von oben gesehen. Der Treppenschacht gehoert nicht dazu:
+   dort geht es hinunter, dort steht kein Mauerwerk. */
+function imKlotz(x, z){
+  const A = ATRIUM;
+  if(!A) return false;
+  if(x <= A.kx0 || x >= A.kx1 || z <= A.kz0 || z >= A.kz1) return false;
+  return !(x > A.tx0 && x < A.tx1 && z < A.tz1);
+}
+/* Der ganze Saal mit etwas Rand — fuer alles, was an der Decke haengt:
+   dort oben ist keine Decke, sondern erst drei Meter hoeher eine. */
+function imAtrium(x, z){
+  const A = ATRIUM;
+  return !!A && x > A.x0 - 0.6 && x < A.x1 + 0.6 && z > A.z0 - 0.6 && z < A.z1 + 0.6;
+}
+/* Wie hoch liegt hier der Boden? Null fast ueberall, oben auf der Empore
+   EMP_H, und im Treppenschacht dazwischen — linear, nicht in Stufen. Die
+   Stufen sieht man; gehen tut man eine Rampe. Eine Treppe stufenweise
+   abzubilden gibt bei jedem Schritt einen Ruck, den eine echte Treppe
+   nicht hat, weil der Koerper ihn wegfedert. */
+function hoeheBei(x, z){
+  const A = ATRIUM;
+  if(!A) return 0;
+  if(x <= A.kx0 || x >= A.kx1 || z <= A.kz0 || z >= A.kz1) return 0;
+  if(x > A.tx0 && x < A.tx1 && z < A.tz1)
+    return EMP_H * clamp((z - A.kz0) / (A.tz1 - A.kz0), 0, 1);
+  return EMP_H;
+}
+/* Auf welcher Ebene steht der Spieler gerade? Als Empore zaehlt erst das
+   oberste Stueck der Treppe. Zaehlte sie schon ab der Haelfte, koennte
+   man auf halber Hoehe seitlich aus dem Schacht treten und stuende mit
+   einem Mal einen Meter hoeher. */
+let EBENE = 0;
+
 /* Die Wandzüge können Zellen komplett einmauern. Alles, was nicht am
    größten Bereich hängt, wird angebunden — sonst steht der Spieler in
    einer versiegelten Kammer und die Etage hat keine Bänder. */
@@ -1233,6 +1324,9 @@ let startCell = -1;
        Mitte einer solchen Zelle liegt meistens genau ueber einem Loch —
        man waere gefallen, bevor das Band ueberhaupt laeuft. */
     if(imSaal(x*CS + CS/2, y*CS + CS/2)) continue;
+    /* Und nicht im Atrium: dessen mittlere Zellen liegen unter dem
+       Klotz, und dort stuende man im Mauerwerk. */
+    if(imAtrium(x*CS + CS/2, y*CS + CS/2)) continue;
     const d = Math.abs(x-G/2) + Math.abs(y-G/2);
     if(d < best){ best=d; startCell=i; }
   }
@@ -1261,7 +1355,13 @@ function buildOcc(clear){
   for(let y=0;y<=G;y++) for(let x=0;x<G;x++)
     if(wallHz[hi(x,y)]) mark(x*CS+CS/2, y*CS, CS/2+0.05, 0.12+clear);
   for(const p of PILLARS) mark(p[0]*CS+CS/2, p[1]*CS+CS/2, 0.78+clear, 0.78+clear);
-  for(const s of SOLIDS)  mark(s[0], s[1], s[2]+clear, s[3]+clear);
+  for(const s of SOLIDS){
+    /* Das Gelaender der Empore steht zweieinhalb Meter ueber dem Boden.
+       Fuer alles, was auf dem Hallenboden gilt — Sichtlinien, die
+       Gestalt, die Frage wo etwas stehen darf —, ist dort nichts. */
+    if(s[4] === 2) continue;
+    mark(s[0], s[1], s[2]+clear, s[3]+clear);
+  }
   return occ;
 }
 /* Für den Spieler wird gegen die echten Klötze geprüft. Das Raster hat
@@ -1276,7 +1376,7 @@ function buildBoxes(){
   for(let y=0;y<=G;y++) for(let x=0;x<G;x++)
     if(wallHz[hi(x,y)]) BOXES.push({x:x*CS+CS/2, z:y*CS, hx:CS/2, hz:0.12});
   for(const p of PILLARS) BOXES.push({x:p[0]*CS+CS/2, z:p[1]*CS+CS/2, hx:0.78, hz:0.78});
-  for(const s of SOLIDS)  BOXES.push({x:s[0], z:s[1], hx:s[2], hz:s[3]});
+  for(const s of SOLIDS)  BOXES.push({x:s[0], z:s[1], hx:s[2], hz:s[3], nur:s[4]|0});
 
   BGRID.length = 0;
   for(let i=0;i<G*G;i++) BGRID.push(null);
@@ -1342,6 +1442,9 @@ function resolveCircle(px, pz, r){
   }
   for(let pass=0; pass<2; pass++){
     for(const b of _near){
+      /* Der Klotz unter der Empore sperrt nur den Hallenboden, das
+         Gelaender nur die Empore. Alles andere gilt immer. */
+      if((b.nur === 1 && EBENE === 1) || (b.nur === 2 && EBENE === 0)) continue;
       const dx = px-b.x, dz = pz-b.z;
       const nx = clamp(dx, -b.hx, b.hx), nz = clamp(dz, -b.hz, b.hz);
       const ox = dx-nx, oz = dz-nz;
@@ -1393,7 +1496,11 @@ function erreichbarVon(x0, z0){
      liegen quer darueber immer noch mindestens drei Felder dieses
      Rasters — die Flutfuellung kommt hinueber, der Spieler also auch,
      wenn er sich Muehe gibt. */
-  const frei = (ix, iz) => freeP(ix*EC, iz*EC) && !istLoch(ix*EC, iz*EC);
+  /* Der Klotz ist fuer dieses Raster begehbar, obwohl er ein Kloetzchen
+     ist: oben drauf laeuft man, und die Treppe fuehrt hinauf. Ohne das
+     galte alles, was auf der Empore liegt, als aus dem Spiel gefallen. */
+  const frei = (ix, iz) => (freeP(ix*EC, iz*EC) || imKlotz(ix*EC, iz*EC))
+                        && !istLoch(ix*EC, iz*EC);
   const i0 = Math.round(x0/EC), j0 = Math.round(z0/EC);
   if(i0<0 || j0<0 || i0>=EG || j0>=EG || !frei(i0, j0)) return e;
   const q = [j0*EG+i0]; e[q[0]] = 1;
@@ -1486,9 +1593,9 @@ function place(mesh, i, x, y, z, rot){
    die Bahnen des Teppichs laufen ueber die ganze Etage durch, also darf
    das UV nicht bei jedem Teilstueck wieder bei null anfangen, sonst
    sieht man die Naht zwischen zwei Rechtecken sofort. */
-function bodenFlaeche(x0, z0, x1, z1, y){
+function bodenFlaeche(x0, z0, x1, z1, y, unten){
   const g = new THREE.PlaneGeometry(x1-x0, z1-z0);
-  g.rotateX(-Math.PI/2);
+  g.rotateX(unten ? Math.PI/2 : -Math.PI/2);
   g.translate((x0+x1)/2, y||0, (z0+z1)/2);
   const P = g.attributes.position, U = g.attributes.uv;
   for(let i=0;i<U.count;i++) U.setXY(i, P.getX(i)/SPAN, P.getZ(i)/SPAN);
@@ -1500,10 +1607,9 @@ function bodenFlaeche(x0, z0, x1, z1, y){
    an jeder Lochkante faengt ein neues Band an, und in jedem Band bleibt
    vom Boden uebrig, was kein Loch ueberdeckt. Das ergibt exakt
    rechteckige Reste ohne Ueberlappung, egal wie die Loecher liegen. */
-function bodenStuecke(){
+function rechteckeOhne(alle){
   const grenzen = new Set([0, SPAN]);
-  const alle = [];
-  for(const p of PITFALLS) for(const l of p.loecher){ alle.push(l); grenzen.add(l[1]); grenzen.add(l[3]); }
+  for(const l of alle){ grenzen.add(l[1]); grenzen.add(l[3]); }
   const zl = [...grenzen].sort((a,b) => a-b);
   const teile = [];
   for(let k=0;k<zl.length-1;k++){
@@ -1523,9 +1629,12 @@ function bodenStuecke(){
   return teile;
 }
 
+const BODEN_LOECHER = [];
+for(const p of PITFALLS) for(const l of p.loecher) BODEN_LOECHER.push(l);
 const floorM = new THREE.Mesh(
-  PITFALLS.length
-    ? verschmelze(bodenStuecke().map(t => [bodenFlaeche(t[0], t[1], t[2], t[3], 0), new THREE.Matrix4()]))
+  BODEN_LOECHER.length
+    ? verschmelze(rechteckeOhne(BODEN_LOECHER)
+        .map(t => [bodenFlaeche(t[0], t[1], t[2], t[3], 0), new THREE.Matrix4()]))
     : bodenFlaeche(0, 0, SPAN, SPAN, 0),
   MAT.floor);
 floorM.receiveShadow = true; scene.add(floorM);
@@ -1611,7 +1720,17 @@ if(PITFALLS.length){
   scene.add(gr);
 }
 
-const ceilM = new THREE.Mesh(new THREE.PlaneGeometry(SPAN,SPAN), MAT.ceil);
+/* Ueber dem Atrium fehlt die Rasterdecke: dort geht der Raum weiter nach
+   oben. Dieselbe Zerlegung wie beim Boden, nur ein einziges Loch. */
+const DECKEN_LOCH = ATRIUM ? [[ATRIUM.x0, ATRIUM.z0, ATRIUM.x1, ATRIUM.z1]] : [];
+const deckeHoehe = (x, z) => (ATRIUM && x > ATRIUM.x0 && x < ATRIUM.x1
+                                     && z > ATRIUM.z0 && z < ATRIUM.z1) ? ATRIUM_H : WH;
+const ceilM = new THREE.Mesh(
+  DECKEN_LOCH.length
+    ? verschmelze(rechteckeOhne(DECKEN_LOCH)
+        .map(t => [bodenFlaeche(t[0], t[1], t[2], t[3], WH, true), new THREE.Matrix4()]))
+    : bodenFlaeche(0, 0, SPAN, SPAN, WH, true),
+  MAT.ceil);
 /* Die Decke nimmt keine Schatten an, und das ist nicht gespart, sondern
    richtig: die Leuchten sitzen in ihrer eigenen Ebene. Eine Fläche kann
    von einem Licht, das in ihr liegt, nicht beleuchtet werden — also kann
@@ -1622,8 +1741,14 @@ const ceilM = new THREE.Mesh(new THREE.PlaneGeometry(SPAN,SPAN), MAT.ceil);
    verteilen muss. Schwarze Zacken an jeder Wandkante, wo in Wirklichkeit
    gar nichts ist. */
 ceilM.receiveShadow = false;
-ceilM.rotation.x = Math.PI/2; ceilM.position.set(SPAN/2, WH, SPAN/2);
 scene.add(ceilM);
+/* Und drei Meter darueber die Decke des Atriums. */
+if(ATRIUM){
+  const ad = new THREE.Mesh(
+    bodenFlaeche(ATRIUM.x0, ATRIUM.z0, ATRIUM.x1, ATRIUM.z1, ATRIUM_H, true), MAT.ceil);
+  ad.receiveShadow = false; ad.name = 'atriumdecke';
+  scene.add(ad);
+}
 
 /* ---------- Das Deckenraster ----------
    Bis hierher war die Decke eine glatte Platte mit aufgemaltem Raster.
@@ -1635,18 +1760,41 @@ scene.add(ceilM);
    Schattenstrich, und auf einmal hat der Raum oben eine Richtung.
    Zwei Scharen langer, dünner Leisten, instanziert; Schatten werfen sie
    nicht, dafür sind sie zu dünn, aber sie nehmen Licht an. */
+/* Eine Schiene, die quer durch das offene Atrium laeuft, haengt an
+   nichts. Also wird jede Bahn am Atrium geteilt — zwei Stuecke aussen auf
+   der unteren Decke, eines innen auf der oberen. Dafuer sind es jetzt
+   verschmolzene Leisten statt Kopien: ein Zeichenbefehl fuer alle, und
+   jede darf ihre eigene Laenge haben. */
 const SCHIENE_B = 0.028, SCHIENE_H = 0.035;
-const rasterGeo = new THREE.BoxGeometry(SPAN, SCHIENE_H, SCHIENE_B);
-const nRaster = Math.floor(SPAN/(CS/2)) + 1;
-const rasterMesh = new THREE.InstancedMesh(rasterGeo, MAT.schiene, nRaster*2);
-for(let i=0;i<nRaster;i++){
-  const o = i*(CS/2);
-  place(rasterMesh, i,          SPAN/2, WH - SCHIENE_H/2, o, 0);
-  place(rasterMesh, i+nRaster,  o,      WH - SCHIENE_H/2, SPAN/2, Math.PI/2);
+{
+  const teile = [];
+  const bahn = (laenge, mx, my, mz, ry) => {
+    if(laenge < 0.08) return;
+    teile.push([new THREE.BoxGeometry(laenge, SCHIENE_H, SCHIENE_B),
+                lage(mx, my, mz, 0, ry, 0)]);
+  };
+  const nRaster = Math.floor(SPAN/(CS/2)) + 1;
+  const A = ATRIUM;
+  for(let i=0;i<nRaster;i++){
+    const o = i*(CS/2);
+    // Bahn in x-Richtung, bei z = o
+    if(A && o > A.z0 && o < A.z1){
+      bahn(A.x0,          A.x0/2,            WH - SCHIENE_H/2,       o, 0);
+      bahn(SPAN - A.x1,  (A.x1 + SPAN)/2,    WH - SCHIENE_H/2,       o, 0);
+      bahn(A.x1 - A.x0,  (A.x0 + A.x1)/2,    ATRIUM_H - SCHIENE_H/2, o, 0);
+    } else bahn(SPAN, SPAN/2, WH - SCHIENE_H/2, o, 0);
+    // Bahn in z-Richtung, bei x = o
+    if(A && o > A.x0 && o < A.x1){
+      bahn(A.z0,          o, WH - SCHIENE_H/2,       A.z0/2,         Math.PI/2);
+      bahn(SPAN - A.z1,   o, WH - SCHIENE_H/2,      (A.z1 + SPAN)/2, Math.PI/2);
+      bahn(A.z1 - A.z0,   o, ATRIUM_H - SCHIENE_H/2,(A.z0 + A.z1)/2, Math.PI/2);
+    } else bahn(SPAN, o, WH - SCHIENE_H/2, SPAN/2, Math.PI/2);
+  }
+  const rasterMesh = new THREE.Mesh(verschmelze(teile), MAT.schiene);
+  rasterMesh.receiveShadow = false;      // dasselbe wie bei der Decke
+  rasterMesh.name = 'deckenraster';
+  scene.add(rasterMesh);
 }
-rasterMesh.receiveShadow = false;      // dasselbe wie bei der Decke
-rasterMesh.frustumCulled = false;
-scene.add(rasterMesh);
 
 /* Liegt der Punkt in einer Zelle, die es gibt und in der kein Pfeiler
    steht? Das Begehbarkeitsraster OCC_RAW wäre genauer, aber es wird erst
@@ -1661,6 +1809,21 @@ function zelleFrei(x, z){
 const segs = [];   // [x, z, rotY]
 for(let y=0;y<G;y++) for(let x=0;x<=G;x++) if(wallV[vi(x,y)]) segs.push([x*CS, y*CS+CS/2, Math.PI/2]);
 for(let y=0;y<=G;y++) for(let x=0;x<G;x++) if(wallHz[hi(x,y)]) segs.push([x*CS+CS/2, y*CS, 0]);
+
+/* Die Waende rings um das Atrium sind doppelt so hoch, und wo keine
+   steht, haengt stattdessen ein Sturz unter der oberen Decke. Beides
+   passt nicht in die normale Liste — also raus damit. Nebenbei haelt das
+   auch alles von diesen Waenden fern, was sich sonst an eine Wand
+   haengt: ein Heizkoerper in sieben Metern Hoehe waere kein Fund,
+   sondern ein Fehler. */
+const AT_SEGS = [];
+if(ATRIUM){
+  const A = ATRIUM;
+  const amRand = w => (w[2] !== 0
+    ? (Math.abs(w[0]-A.x0) < 0.01 || Math.abs(w[0]-A.x1) < 0.01) && w[1] > A.z0 && w[1] < A.z1
+    : (Math.abs(w[1]-A.z0) < 0.01 || Math.abs(w[1]-A.z1) < 0.01) && w[0] > A.x0 && w[0] < A.x1);
+  for(let i=segs.length-1; i>=0; i--) if(amRand(segs[i])) AT_SEGS.push(segs.splice(i,1)[0]);
+}
 
 /* ---------- Jede Bahn ein anderer Ton ----------
    Die stärkste Ursache dafür, dass so eine Halle immer gleich aussieht,
@@ -1777,6 +1940,201 @@ if(PILLARS.length){
   scene.add(pw);
 }
 
+/* ---------- Das Atrium: Waende, Klotz, Treppe, Empore ----------
+   Alles, was diese eine Stelle von den anderen dreihundertvierundachtzig
+   Zellen unterscheidet, steht hier beieinander. */
+if(ATRIUM){
+  const A = ATRIUM;
+  /* --- Die Waende ringsum, doppelt hoch oder als Sturz --- */
+  {
+    const key = (x,z) => x.toFixed(2) + '|' + z.toFixed(2);
+    const da = new Set(AT_SEGS.map(w => key(w[0], w[1])));
+    const kanten = [];
+    for(let k=0;k<AT_Z;k++){
+      kanten.push([A.x0, (A.by+k)*CS + CS/2, Math.PI/2]);
+      kanten.push([A.x1, (A.by+k)*CS + CS/2, Math.PI/2]);
+      kanten.push([(A.bx+k)*CS + CS/2, A.z0, 0]);
+      kanten.push([(A.bx+k)*CS + CS/2, A.z1, 0]);
+    }
+    /* Die Tapete muss mitwachsen. Eine Kachel ist gut siebzig Zentimeter
+       hoch; auf einer doppelt hohen Wand braucht es also doppelt so
+       viele, sonst ist das Muster gestreckt und die Wand sieht aus wie
+       ein Foto, das jemand in die Hoehe gezogen hat. */
+    const hochGeo  = new THREE.BoxGeometry(CS, ATRIUM_H, 0.24);
+    const sturzGeo = new THREE.BoxGeometry(CS, ATRIUM_H - WH, 0.24);
+    for(const g of [hochGeo, sturzGeo]){
+      const U = g.attributes.uv, f = g.parameters.height / WH;
+      for(let i=0;i<U.count;i++) U.setXY(i, U.getX(i), U.getY(i)*f);
+    }
+    const wT = [], sT = [];
+    for(const k of kanten){
+      const f = wandTon(k[0], k[1], 0.085, 0.085);
+      if(da.has(key(k[0], k[1]))){
+        wT.push([hochGeo, lage(k[0], ATRIUM_H/2, k[1], 0, k[2], 0), f]);
+        sT.push([sockGeo, lage(k[0], 0.065,      k[1], 0, k[2], 0), f]);
+      } else {
+        /* Kein Mauerwerk, aber ein Sturz: ohne ihn saehe man an der Kante
+           der unteren Decke in den Hohlraum dahinter, und das Atrium
+           haette oben vier offene Schlitze. */
+        wT.push([sturzGeo, lage(k[0], (WH + ATRIUM_H)/2, k[1], 0, k[2], 0), f]);
+      }
+    }
+    const mw = new THREE.Mesh(verschmelze(wT), MAT_WAND);
+    mw.castShadow = mw.receiveShadow = quality.shadows;
+    mw.name = 'atriumwand';
+    scene.add(mw);
+    if(sT.length){
+      const ms = new THREE.Mesh(verschmelze(sT), MAT_SOCK);
+      ms.receiveShadow = quality.shadows;
+      scene.add(ms);
+    }
+    /* Der Randwinkel sitzt oben, wo die obere Decke aufliegt. */
+    const aw = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(CS, 0.030, 0.24 + 0.030), MAT.schiene, kanten.length);
+    kanten.forEach((k,i)=> place(aw, i, k[0], ATRIUM_H - 0.045, k[1], k[2]));
+    aw.receiveShadow = quality.shadows;
+    scene.add(aw);
+  }
+
+  /* --- Der Klotz: vier Aussenflaechen, zwei Schachtflaechen ---
+     Gebaut wird er aus Flaechen und nicht aus einem Kasten, weil eine
+     Kastenseite ihre Tapete auf null bis eins abbildet, egal wie breit
+     sie ist: ein acht Meter breiter Kasten traegt dieselben sechs
+     Kacheln wie eine vier Meter breite Wand, und das sieht man sofort. */
+  const wandFlaeche = (b, h) => {
+    const g = new THREE.PlaneGeometry(b, h);
+    const U = g.attributes.uv;
+    for(let i=0;i<U.count;i++) U.setXY(i, U.getX(i)*(b/CS), U.getY(i)*(h/WH));
+    return g;
+  };
+  {
+    const t = [], so = [];
+    const flaeche = (b, mx, mz, ry) => {
+      if(b < 0.05) return;
+      t.push([wandFlaeche(b, EMP_H), lage(mx, EMP_H/2, mz, 0, ry, 0),
+              wandTon(mx, mz, 0.080, 0.16)]);
+    };
+    const sockel = (b, mx, mz, ry, raus) => {
+      if(b < 0.05) return;
+      const g = new THREE.BoxGeometry(b, 0.13, 0.10);
+      const dx = Math.sin(ry) * 0.05 * raus, dz = Math.cos(ry) * 0.05 * raus;
+      /* Die Farbe muss mit: MAT_SOCK liest sie aus den Ecken, und ein
+         Teil ohne Farbattribut kaeme schwarz heraus. */
+      so.push([g, lage(mx + dx, 0.065, mz + dz, 0, ry, 0),
+               wandTon(mx, mz, 0.080, 0.16)]);
+    };
+    // vorn (nach -z), vom Treppenschacht geteilt
+    flaeche(A.tx0 - A.kx0, (A.kx0 + A.tx0)/2, A.kz0, Math.PI);
+    flaeche(A.kx1 - A.tx1, (A.tx1 + A.kx1)/2, A.kz0, Math.PI);
+    sockel(A.tx0 - A.kx0, (A.kx0 + A.tx0)/2, A.kz0, Math.PI, 1);
+    sockel(A.kx1 - A.tx1, (A.tx1 + A.kx1)/2, A.kz0, Math.PI, 1);
+    // hinten (nach +z)
+    flaeche(A.kx1 - A.kx0, (A.kx0 + A.kx1)/2, A.kz1, 0);
+    sockel(A.kx1 - A.kx0, (A.kx0 + A.kx1)/2, A.kz1, 0, 1);
+    // links (nach -x) und rechts (nach +x)
+    flaeche(A.kz1 - A.kz0, A.kx0, (A.kz0 + A.kz1)/2, -Math.PI/2);
+    flaeche(A.kz1 - A.kz0, A.kx1, (A.kz0 + A.kz1)/2,  Math.PI/2);
+    sockel(A.kz1 - A.kz0, A.kx0, (A.kz0 + A.kz1)/2, -Math.PI/2, 1);
+    sockel(A.kz1 - A.kz0, A.kx1, (A.kz0 + A.kz1)/2,  Math.PI/2, 1);
+    // die beiden Waende des Treppenschachts, nach innen gewandt
+    flaeche(A.tz1 - A.kz0, A.tx0, (A.kz0 + A.tz1)/2,  Math.PI/2);
+    flaeche(A.tz1 - A.kz0, A.tx1, (A.kz0 + A.tz1)/2, -Math.PI/2);
+    const mk = new THREE.Mesh(verschmelze(t), MAT_WAND);
+    mk.castShadow = mk.receiveShadow = quality.shadows;
+    mk.name = 'empore';
+    scene.add(mk);
+    const ms = new THREE.Mesh(verschmelze(so), MAT_SOCK);
+    ms.receiveShadow = quality.shadows;
+    scene.add(ms);
+  }
+
+  /* --- Die Empore selbst: derselbe Teppich, drei Rechtecke --- */
+  {
+    const t = [
+      [A.kx0, A.kz0, A.tx0, A.kz1],
+      [A.tx1, A.kz0, A.kx1, A.kz1],
+      [A.tx0, A.tz1, A.tx1, A.kz1]
+    ].map(r => [bodenFlaeche(r[0], r[1], r[2], r[3], EMP_H), new THREE.Matrix4()]);
+    const m = new THREE.Mesh(verschmelze(t), MAT.floor);
+    m.receiveShadow = true; m.name = 'emporeboden';
+    scene.add(m);
+  }
+
+  /* --- Die Treppe: dreizehn Tritte, dreizehn Setzstufen ---
+     Die Tritte tragen denselben Teppich wie die Halle und bekommen ihre
+     Textur aus der Weltlage — so laeuft das Muster ueber die Treppe
+     weiter, statt auf jeder Stufe neu anzufangen. Die Setzstufen sind
+     lackiert und brauchen gar keine. */
+  {
+    const TR_N = 13;
+    const stufe = EMP_H / TR_N, gang = (A.tz1 - A.kz0) / TR_N;
+    const tritte = [], setz = [];
+    for(let i=0;i<TR_N;i++){
+      const y = (i+1)*stufe, za = A.kz0 + i*gang;
+      tritte.push([bodenFlaeche(A.tx0, za, A.tx1, za + gang, y), new THREE.Matrix4()]);
+      setz.push([new THREE.PlaneGeometry(A.tx1 - A.tx0, stufe),
+                 lage((A.tx0 + A.tx1)/2, y - stufe/2, za, 0, Math.PI, 0),
+                 wandTon(A.tx0, za, 0.060, 0.05)]);
+    }
+    const mt = new THREE.Mesh(verschmelze(tritte), MAT.floor);
+    mt.receiveShadow = quality.shadows; mt.name = 'treppe';
+    const msz = new THREE.Mesh(verschmelze(setz), MAT_SOCK);
+    msz.receiveShadow = quality.shadows;
+    scene.add(mt, msz);
+  }
+
+  /* --- Das Gelaender ---
+     Es laeuft einmal um die Empore und einmal um den Treppenschacht, und
+     es ist nicht Schmuck: ohne es koennte man im Dunkeln von der Empore
+     treten oder seitlich in den Schacht, und beides waere ein Sturz ohne
+     Ansage. Fallen soll man in dieser Etage nur in die Loecher, und die
+     sieht man kommen. */
+  {
+    const H = 1.02, R = 0.045;
+    const t = [];
+    const laeufe = [
+      [A.kx0 + 0.06, A.kz0,        A.kx0 + 0.06, A.kz1],
+      [A.kx1 - 0.06, A.kz0,        A.kx1 - 0.06, A.kz1],
+      [A.kx0,        A.kz1 - 0.06, A.kx1,        A.kz1 - 0.06],
+      [A.kx0,        A.kz0 + 0.06, A.tx0,        A.kz0 + 0.06],
+      [A.tx1,        A.kz0 + 0.06, A.kx1,        A.kz0 + 0.06],
+      [A.tx0 - 0.06, A.kz0,        A.tx0 - 0.06, A.tz1],
+      [A.tx1 + 0.06, A.kz0,        A.tx1 + 0.06, A.tz1]
+    ];
+    for(const l of laeufe){
+      const dx = l[2]-l[0], dz = l[3]-l[1];
+      const laenge = Math.hypot(dx, dz);
+      if(laenge < 0.2) continue;
+      const ry = Math.atan2(dx, dz) + Math.PI/2;   // Laengsachse des Kastens
+      const mx = (l[0]+l[2])/2, mz = (l[1]+l[3])/2;
+      for(const hy of [EMP_H + H, EMP_H + H*0.52])
+        t.push([new THREE.BoxGeometry(laenge, R, R), lage(mx, hy, mz, 0, ry, 0)]);
+      /* Pfosten etwa alle anderthalb Meter, und immer einer am Ende. */
+      const nP = Math.max(2, Math.round(laenge/1.5) + 1);
+      for(let i=0;i<nP;i++){
+        const u = i/(nP-1);
+        t.push([new THREE.BoxGeometry(R, H, R),
+                lage(l[0] + dx*u, EMP_H + H/2, l[1] + dz*u)]);
+      }
+      /* Der Klotz, auf dem das Gelaender steht: nur oben im Weg. */
+      SOLIDS.push([mx, mz, Math.abs(dx)/2 + 0.09, Math.abs(dz)/2 + 0.09, 2]);
+    }
+    const m = new THREE.Mesh(verschmelze(t), MAT.schiene);
+    m.castShadow = quality.shadows; m.receiveShadow = quality.shadows;
+    m.name = 'gelaender';
+    scene.add(m);
+  }
+
+  /* --- Und der Klotz als Hindernis: unten mauert er, oben nicht ---
+     Drei Rechtecke, weil der Treppenschacht ausgespart bleiben muss. */
+  SOLIDS.push([(A.kx0 + A.tx0)/2, (A.kz0 + A.kz1)/2,
+               (A.tx0 - A.kx0)/2, (A.kz1 - A.kz0)/2, 1]);
+  SOLIDS.push([(A.tx1 + A.kx1)/2, (A.kz0 + A.kz1)/2,
+               (A.kx1 - A.tx1)/2, (A.kz1 - A.kz0)/2, 1]);
+  SOLIDS.push([(A.tx0 + A.tx1)/2, (A.tz1 + A.kz1)/2,
+               (A.tx1 - A.tx0)/2, (A.kz1 - A.tz1)/2, 1]);
+}
+
 /* ---------- Deckenleuchten, mit toten Zonen ---------- */
 /* Eine Deckenkachel ist hier 2,10 m groß (eine Rasterzelle von 4,20 m,
    in der Mitte geteilt). Eine Leuchte, die in eine Kachel gehört, ist
@@ -1830,6 +2188,12 @@ const LICHTINSELN = [];
      diese Leuchte waere der Sturz von der ersten Sekunde an einfach
      schwarz, und das waere kein Schrecken, sondern ein Bildausfall. */
   for(const p of PITFALLS) LICHTINSELN.push({ x:p.inselX, z:p.inselZ, r:8.0+rnd()*2.5 });
+  /* Im Atrium brennt es. Eine doppelt hohe Halle im Dunkeln ist von einer
+     normalen nicht zu unterscheiden — man sieht die Decke ohnehin nicht,
+     und dann war die ganze Muehe umsonst. Also Licht, und zwar soviel,
+     dass man das Ding schon aus dem Gang davor stehen sieht. */
+  if(ATRIUM) LICHTINSELN.push({ x:(ATRIUM.x0+ATRIUM.x1)/2,
+                                z:(ATRIUM.z0+ATRIUM.z1)/2, r:AT_Z*CS*0.62 });
 }
 const imLicht = (x,z) => LICHTINSELN.some(d => (x-d.x)**2 + (z-d.z)**2 < d.r*d.r);
 /* Außerhalb der Inseln ist der Strom weg, und zwar ganz. Vorher glomm
@@ -1839,7 +2203,8 @@ const imLicht = (x,z) => LICHTINSELN.some(d => (x-d.x)**2 + (z-d.z)**2 < d.r*d.r
    über einem dunklen Boden. Was leuchtet, leuchtet jetzt auch. */
 const inDark = (x,z) => !imLicht(x,z);
 
-function addFixture(geo, hg, cx, cz, rot, rg){
+function addFixture(geo, hg, cx, cz, rot, rg, hoehe){
+  const HH = hoehe === undefined ? WH : hoehe;
   const m = new THREE.Mesh(geo, MAT.tube.clone());
   m.rotation.x = Math.PI/2; m.rotation.z = rot;
   /* Eine eingelassene Leuchte ist bündig: von unten sieht man die Scheibe
@@ -1847,17 +2212,17 @@ function addFixture(geo, hg, cx, cz, rot, rg){
      Decke. Hing sie darunter, sah die Leuchte aus wie ein Kasten, den
      jemand angeschraubt hat — genau der Eindruck, den sie nicht machen
      soll. */
-  m.position.set(cx, WH-0.022, cz);
+  m.position.set(cx, HH-0.022, cz);
   scene.add(m);
-  hg.push([cx, cz, rot]);
-  if(rg) rg.push([cx, cz, rot]);
+  hg.push([cx, cz, rot, HH]);
+  if(rg) rg.push([cx, cz, rot, HH]);
   const dead = inDark(cx,cz);
   /* Die Leuchtstelle hängt gut einen Meter unter der Decke, nicht knapp
      darunter. Eine Fläche kann von einem Licht in ihrer eigenen Ebene
      nicht beleuchtet werden: saß die Stelle dicht an der Decke, stand das
      Licht zu ihr fast im rechten Winkel, die Decke blieb dunkel — und die
      Wand zwei Meter weiter leuchtete. Genau dieser Bruch fiel auf. */
-  fixtures.push({ pos:new THREE.Vector3(cx, WH-1.05, cz), mesh:m, dead:dead,
+  fixtures.push({ pos:new THREE.Vector3(cx, HH-1.05, cz), mesh:m, dead:dead,
                   broken: !dead && rnd()<0.12, f:2+rnd()*7, ph:rnd()*6.28, on: dead?0:1 });
 }
 for(let y=0;y<G;y++) for(let x=0;x<G;x++){
@@ -1868,7 +2233,8 @@ for(let y=0;y<G;y++) for(let x=0;x<G;x++){
     /* Hier liegt die Leitung noch an. Dann hängt auch in jedem Feld eine
        Röhre, und der ganze Bereich steht im Licht — von weitem sieht man
        ein leuchtendes Stück Halle und läuft darauf zu. */
-    addFixture(tubeGeo, housT, cx, cz, (x+y) % 2 ? 0 : Math.PI/2, randT);
+    addFixture(tubeGeo, housT, cx, cz, (x+y) % 2 ? 0 : Math.PI/2, randT,
+               deckeHoehe(cx, cz));
     continue;
   }
   /* Außerhalb der Inseln hängt keine mehr. Vorher saß dort in jedem
@@ -1882,7 +2248,7 @@ function housingMesh(geo, list){
   const im = new THREE.InstancedMesh(geo, MAT.hous, list.length);
   /* Die Wanne sitzt über der Deckenebene und ist von unten nicht zu
      sehen — sie gibt der Leuchte nur an der Kante ihre Tiefe. */
-  list.forEach((h,i)=> place(im, i, h[0], WH+0.07, h[1], h[2]));
+  list.forEach((h,i)=> place(im, i, h[0], h[3]+0.07, h[1], h[2]));
   scene.add(im);
 }
 housingMesh(tubeHous, housT);
@@ -1911,6 +2277,9 @@ housingMesh(panHous,  housP);
     const px = (ri(Math.floor(SPAN/feld)) + 0.5) * feld;
     const pz = (ri(Math.floor(SPAN/feld)) + 0.5) * feld;
     if(!zelleFrei(px, pz)) continue;
+    /* Und nicht ueber dem Atrium: dort haengt in dieser Hoehe gar keine
+       Decke, eine schiefe Platte haenge also in der Luft. */
+    if(imAtrium(px, pz)) continue;
     /* Nicht dort, wo eine Leuchte sitzt. */
     if(fixtures.some(f => Math.abs(f.pos.x-px) < feld*0.6 && Math.abs(f.pos.z-pz) < feld*0.6)) continue;
     if(rnd() < 0.55 && a < n){
@@ -1939,7 +2308,7 @@ housingMesh(panHous,  housP);
     for(const h of alle){
       for(const [ax, az, dreh] of [[0,-d,0],[0,d,0],[-d,0,Math.PI/2],[d,0,Math.PI/2]]){
         const c = Math.cos(h[2]), si = Math.sin(h[2]);
-        place(im, k++, h[0] + ax*c - az*si, WH-0.012, h[1] + ax*si + az*c, h[2] + dreh);
+        place(im, k++, h[0] + ax*c - az*si, h[3]-0.012, h[1] + ax*si + az*c, h[2] + dreh);
       }
     }
     im.count = k;
@@ -2861,8 +3230,15 @@ const MISCHUNG = {
              palette:0.10, wagen:0.20, leiter:0.20, papier:0.25, spender:0.30,
              tv:0.15, loescher:0.70, telefon:0.40, gitter:0.90, stuhl:0.30, tisch:0.25 }
 };
+/* Der Klotz mitsamt Treppenschacht, mit etwas Rand: dort steht nichts.
+   Im Mauerwerk waere es unsichtbar, auf der Treppe im Weg. */
+function imKlotzVoll(x, z){
+  const A = ATRIUM;
+  return !!A && x > A.kx0 - 0.4 && x < A.kx1 + 0.4
+             && z > A.kz0 - 0.4 && z < A.kz1 + 0.4;
+}
 function zonePasst(x, z, art){
-  if(imSaal(x, z)) return false;
+  if(imSaal(x, z) || imKlotzVoll(x, z)) return false;
   const g = MISCHUNG[zoneBei(x, z)][art];
   return g >= 1 || rnd() < g;
 }
@@ -2911,12 +3287,12 @@ for(let gesetzt=0, zTische=Math.round(18*quality.anzahl), v=0; gesetzt<zTische &
     const tief = (0.16 + rnd()*0.34) * (rnd()<0.5 ? 1 : -1);
     const laengs = (rnd()-0.5)*CS*0.7;
     const tx = w[0] + (w[2]===0 ? laengs : tief), tz = w[1] + (w[2]===0 ? tief : laengs);
-    if(imSaal(tx, tz)) continue;
+    if(imSaal(tx, tz) || imKlotzVoll(tx, tz)) continue;
     tischSetzen(tx, -rnd()*0.06, tz, rnd()*6.28, 0, (rnd()-0.5)*0.10);
   } else {
     const c = pick(FREE);
     const cx = (c%G)*CS+CS/2 + (rnd()-0.5)*2.4, cz = ((c/G)|0)*CS+CS/2 + (rnd()-0.5)*2.4;
-    if(imSaal(cx, cz)) continue;
+    if(imSaal(cx, cz) || imKlotzVoll(cx, cz)) continue;
     const um = rnd() < 0.18;
     tischSetzen(cx, um ? 0.41 : 0, cz, rnd()*6.28, 0, um ? Math.PI*0.52 : 0);
   }
@@ -3344,6 +3720,9 @@ const KABEL_N = Math.round(26 * quality.anzahl);
     const c = pick(FREE);
     const x = (c%G)*CS + CS/2 + (rnd()-0.5)*2.6;
     const z = ((c/G)|0)*CS + CS/2 + (rnd()-0.5)*2.6;
+    /* Nicht im Atrium: ein Kabel, das drei Meter ueber dem Boden im
+       Nichts endet, haengt an nichts. */
+    if(imAtrium(x, z)) continue;
     /* Nicht dort, wo eine Leuchte hängt. */
     if(fixtures.some(f => Math.abs(f.pos.x-x) < 1.3 && Math.abs(f.pos.z-z) < 1.3)) continue;
     const L = (0.9 + rnd()*1.7) / (KABEL_GLIED-1);     // Gliedlänge
@@ -3622,7 +4001,11 @@ function freierPlatz(c, y, streu){
   const p = m.clone();
   p.x += (rnd()-0.5)*streu; p.z += (rnd()-0.5)*streu;
   /* Frei genügt nicht — man muss auch hinkommen. */
-  const taugt = (q) => freeP(q.x, q.z) && istErreichbar(q.x, q.z) && !lochNah(q.x, q.z, 0.8);
+  /* Und nicht auf die Treppe oder auf die Empore: ein Band liegt flach
+     auf dem Boden, der dort zweieinhalb Meter hoeher ist — es laege im
+     Mauerwerk. Was oben liegen soll, wird eigens hingelegt. */
+  const taugt = (q) => freeP(q.x, q.z) && istErreichbar(q.x, q.z)
+                    && !lochNah(q.x, q.z, 0.8) && !imKlotzVoll(q.x, q.z);
   if(taugt(p)) return p;
   if(taugt(m)) return m;
   for(let r = 0.5; r <= CS*0.45; r += 0.35){
@@ -3640,7 +4023,7 @@ function freierPlatz(c, y, streu){
     for(let iz=0; iz<EG; iz++) for(let ix=0; ix<EG; ix++){
       if(!ERREICHT[iz*EG+ix]) continue;
       const qx = ix*EC, qz = iz*EC;
-      if(lochNah(qx, qz, 0.8)) continue;
+      if(lochNah(qx, qz, 0.8) || imKlotzVoll(qx, qz)) continue;
       const d = (qx-m.x)*(qx-m.x) + (qz-m.z)*(qz-m.z);
       if(d < bd){ bd = d; best = [qx, qz]; }
     }
@@ -3673,6 +4056,20 @@ function freierPlatz(c, y, streu){
     addItem('batt', b, new THREE.Vector3(p.inselX - 0.34, 0.03, p.inselZ + 0.18));
     const w = mandelMesh(); w.rotation.y = rnd()*6.28;
     addItem('mandel', w, new THREE.Vector3(p.inselX + 0.30, 0.0, p.inselZ - 0.22));
+  }
+  /* Und oben auf der Empore. Eine Treppe, die hinauffuehrt und oben
+     nichts hat, geht man einmal — und danach weiss man, dass es sich
+     nicht lohnt. Also liegt dort ein Band: nicht eines der sechs, die
+     man braucht, sondern eines der acht, die es gibt. Wer hinaufgeht,
+     spart sich dafuer anderswo einen Weg. Mitten auf dem hinteren
+     Stueck, weit genug von jeder Kante, dass man es nicht von unten
+     durch den Boden aufhebt. */
+  if(ATRIUM){
+    const mx = (ATRIUM.kx0 + ATRIUM.kx1)/2, mz = (ATRIUM.tz1 + ATRIUM.kz1)/2;
+    const t = tapeMesh(); t.rotation.y = rnd()*6.28;
+    addItem('tape', t, new THREE.Vector3(mx - 0.26, EMP_H + 0.045, mz + 0.22));
+    const b = battMesh(); b.rotation.y = rnd()*6.28;
+    addItem('batt', b, new THREE.Vector3(mx + 0.30, EMP_H + 0.030, mz - 0.26));
   }
   // Das Originalfoto liegt am nachgebauten Ort
   const ph = new THREE.Group();
@@ -5494,6 +5891,9 @@ function step(dt){
      angefühlt, als ruckle man vorwärts. */
   const wanted = (wantRun ? CFG.sprint : CFG.walk) * mag;
   S.speed += (wanted - S.speed) * Math.min(dt*7, 1);
+  /* Erst die Ebene, dann der Schritt: davon haengt ab, welche Kloetze
+     ueberhaupt im Weg stehen. */
+  EBENE = hoeheBei(S.pos.x, S.pos.z) > EMP_H - 0.30 ? 1 : 0;
   const moved = S.speed > 0.03 ? movePlayer(dt, fwd, strafe, S.speed) : 0;
   const real  = dt > 0 ? moved/dt : 0;            // was tatsächlich zurückgelegt wurde
 
@@ -5526,7 +5926,11 @@ function step(dt){
   }
 
   // Augenhöhe zusätzlich dämpfen, das nimmt dem Wippen die Härte
-  const eyeTarget = CFG.eye + bobY + Math.sin(S.t*0.5)*0.010;
+  /* Die Augenhoehe liegt ueber dem Boden, und der Boden liegt nicht
+     ueberall auf Null. Die Daempfung darunter erledigt die Treppe gleich
+     mit: sie laeuft weich an und weich aus. */
+  const eyeTarget = hoeheBei(S.pos.x, S.pos.z)
+                  + CFG.eye + bobY + Math.sin(S.t*0.5)*0.010;
   S.eyeY += (eyeTarget - S.eyeY) * Math.min(dt*16, 1);
   // ruhiges Wandern der Hand, damit das Bild nie einrastet
   const driftY = Math.sin(S.t*0.37)*0.009 + Math.sin(S.t*0.91)*0.0035;
@@ -5555,7 +5959,11 @@ function step(dt){
   // Die Gestalt
   let distP = updateMonster(dt, S.pos, noise);
   if(!isFinite(distP)) distP = 999;
-  if(distP < CFG.monCatch) die();
+  /* Der Abstand ist flach gerechnet, und das ist fast immer richtig —
+     nur nicht an der Empore. Dort stuende sie unten an der Wand und
+     bekaeme den Spieler, der zweieinhalb Meter ueber ihr steht, durch
+     den Boden zu fassen. */
+  if(distP < CFG.monCatch && hoeheBei(S.pos.x, S.pos.z) < 0.6) die();
 
   const near = clamp((24 - distP)/24, 0, 1);
   const dangerTarget = near * (MON.state === 'hunt' ? 1 : (MON.state === 'search' ? 0.5 : 0.3));
@@ -6130,6 +6538,24 @@ window.FT = {
                  raster:p.raster, loecher:p.loecher.length,
                  inselX:+p.inselX.toFixed(2), inselZ:+p.inselZ.toFixed(2) })); },
   loch(x, z){ return istLoch(x, z); },
+  atrium(){ return ATRIUM ? { bx:ATRIUM.bx, by:ATRIUM.by,
+              x0:+ATRIUM.x0.toFixed(2), z0:+ATRIUM.z0.toFixed(2),
+              x1:+ATRIUM.x1.toFixed(2), z1:+ATRIUM.z1.toFixed(2),
+              kx0:+ATRIUM.kx0.toFixed(2), kz0:+ATRIUM.kz0.toFixed(2),
+              kx1:+ATRIUM.kx1.toFixed(2), kz1:+ATRIUM.kz1.toFixed(2),
+              tx0:+ATRIUM.tx0.toFixed(2), tx1:+ATRIUM.tx1.toFixed(2),
+              tz1:+ATRIUM.tz1.toFixed(2),
+              hoehe:ATRIUM_H, empore:EMP_H } : null; },
+  hoehe(x, z){ return +hoeheBei(x, z).toFixed(3); },
+  /* Welche Kloetze liegen hier im Weg? Ohne diese Auskunft raet man bei
+     jedem Haenger herum, woran der Spieler haengen geblieben ist. */
+  kloetze(x, z, r){
+    const w = r === undefined ? 1.2 : r;
+    return BOXES.filter(b => Math.abs(b.x-x) < b.hx + w && Math.abs(b.z-z) < b.hz + w)
+      .map(b => ({ x:+b.x.toFixed(2), z:+b.z.toFixed(2),
+                   hx:+b.hx.toFixed(2), hz:+b.hz.toFixed(2), nur:b.nur|0 }));
+  },
+  ebene(){ return EBENE; },
   /* Genau hierhin, ohne auf eine Zellenmitte zu schnappen — auf einem
      Steg von 0,95 m waere das Schnappen ein halber Saal daneben. */
   setzGenau(x, z, g, n){ S.pos.x = x; S.pos.z = z;
