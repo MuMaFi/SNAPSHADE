@@ -26,31 +26,35 @@
 <div id="toast"></div>
 
 <!-- ======== Pause ======== -->
-<div class="screen hidden" id="scPause">
-  <h1 style="font-size:14px">PAUSE</h1>
-  <div class="rule"></div>
-  <p id="pauseStats"></p>
-  <div class="empfBlock">
-    <label for="empfRegler">EMPFINDLICHKEIT <b id="empfWert">1.0×</b></label>
-    <input type="range" id="empfRegler" min="30" max="250" step="5" value="100">
+<div class="screen halb hidden" id="scPause">
+  <div class="osd">
+    <h1>PAUSE</h1>
+    <p class="text" id="pauseStats"></p>
+    <div class="blatt">
+      <button class="mp" id="bResume">WEITER</button>
+      <button class="mp" id="bNeu">VON VORN</button>
+      <button class="mp" id="bQuit">ZUM TITEL</button>
+      <div class="wahlreihe">
+        <button class="chip bTon">TON: AN</button>
+      </div>
+      <label class="empf">EMPFINDLICHKEIT <b></b>
+        <input type="range" min="30" max="250" step="5" value="100"></label>
+    </div>
   </div>
-  <button class="big" id="bResume">WEITER</button>
-  <div class="row">
-    <button class="chip" id="bTon">TON: AN</button>
-    <button class="chip" id="bNeu">VON VORN</button>
-  </div>
-  <button class="chip" id="bQuit">ABBRECHEN</button>
 </div>
 
 <!-- ======== Ende ======== -->
-<div class="screen hidden" id="scEnd">
-  <h1 id="endTitle">END OF TAPE</h1>
-  <div class="rule"></div>
-  <p id="endText"></p>
-  <p id="endStats"></p>
-  <button class="big" id="bAgain">NOCHMAL ABSPIELEN</button>
-  <button class="chip" id="bZumTitel">ZURÜCK ZUM TITEL</button>
-  <p class="herkunft">Sirenenkopf: „Test“ von SIREN HEAD FANS (sketchfab.com/Garrys-Mod), Lizenz CC-BY-4.0.</p>
+<div class="screen halb hidden" id="scEnd">
+  <div class="osd">
+    <h1 id="endTitle">ENDE DES BANDES</h1>
+    <p class="text" id="endText"></p>
+    <p class="text" id="endStats"></p>
+    <div class="blatt">
+      <button class="mp" id="bAgain">NOCHMAL ABSPIELEN</button>
+      <button class="mp" id="bZumTitel">ZUM TITEL</button>
+      <p class="herkunft">Sirenenkopf: „Test“ von SIREN HEAD FANS (sketchfab.com/Garrys-Mod), Lizenz CC-BY-4.0.</p>
+    </div>
+  </div>
 </div>
 
 <script type="importmap">

@@ -557,7 +557,7 @@ FTB.wiedergabe = o => [
 FTB.anzeige = (x, W, H, a) => {
   const klemm = v => v < 0 ? 0 : (v > 1 ? 1 : v);
   x.clearRect(0,0,W,H);
-  const F = Math.round(H*0.048), PAD = Math.round(H*0.062);
+  const F = Math.round(Math.min(H*0.048, W*0.058)), PAD = Math.round(H*0.062);
   const gross = 'bold ' + F + 'px "Courier New",monospace';
   const klein = 'bold ' + Math.round(F*0.68) + 'px "Courier New",monospace';
   x.textBaseline = 'top';
@@ -565,14 +565,15 @@ FTB.anzeige = (x, W, H, a) => {
   x.font = gross;
 
   /* --- oben links: Aufnahme --- */
-  if(Math.sin(a.zeit*3.2) > 0){
+  /* Im Menü steht links die Liste; dort bleibt nur das Datum. */
+  if(!a.kurz && Math.sin(a.zeit*3.2) > 0){
     x.fillStyle = 'rgba(206,52,42,0.96)';
     x.beginPath(); x.arc(PAD+F*0.42, PAD+F*0.5, F*0.30, 0, 7); x.fill();
     x.fillStyle = 'rgba(244,242,232,0.96)';
     x.fillText('REC', PAD+F*1.05, PAD);
   }
   x.fillStyle = 'rgba(238,234,214,0.86)';
-  x.fillText(a.nv ? 'NIGHTSHOT' : 'SP', PAD, PAD + F*1.3);
+  if(!a.kurz) x.fillText(a.nv ? 'NIGHTSHOT' : 'SP', PAD, PAD + F*1.3);
 
   /* --- oben rechts: Datum und Zeitcode (Platz für die Pausentaste) --- */
   const sec = a.zeit + 42.7;
@@ -585,6 +586,8 @@ FTB.anzeige = (x, W, H, a) => {
   const d1 = '10/17/1989', d2 = hh+':'+mm+':'+ss+':'+ff;
   x.fillText(d1, W-rechts-x.measureText(d1).width, PAD);
   x.fillText(d2, W-rechts-x.measureText(d2).width, PAD + F*1.3);
+
+  if(a.kurz) return;                             // im Menü reicht das Datum
 
   /* --- unten links: Akku, Ausdauer, Balken, Zeilen --- */
   const bw = Math.round(W*0.17), bh = Math.round(F*0.60);
@@ -769,16 +772,37 @@ FTB.nachtsicht = (T, scene, kette, melde) => {
 
 /* ============ Empfindlichkeit des Umsehens ============ */
 FTB.empfindlichkeit = (setze) => {
-  const regler = document.getElementById('empfRegler'), wert = document.getElementById('empfWert');
-  if(!regler) return;
-  const zeigen = v => { if(wert) wert.textContent = v.toFixed(1).replace('.', ',') + '×'; };
-  const start = Math.min(2.5, Math.max(0.3, parseFloat(localStorage.getItem('ft_empf')) || 1));
-  regler.value = Math.round(start*100); zeigen(start);
-  regler.addEventListener('input', () => {
-    const v = Math.min(2.5, Math.max(0.3, regler.value/100));
-    localStorage.setItem('ft_empf', String(v)); setze(v); zeigen(v);
+  const alle = document.querySelectorAll('.empf');
+  const zeigen = v => alle.forEach(e => {
+    e.querySelector('b').textContent = v.toFixed(1).replace('.', ',') + '×';
+    e.querySelector('input').value = Math.round(v*100);
   });
-  for(const art of ['pointerdown','pointermove','pointerup'])
-    regler.addEventListener(art, e => e.stopPropagation());
+  zeigen(Math.min(2.5, Math.max(0.3, parseFloat(localStorage.getItem('ft_empf')) || 1)));
+  alle.forEach(e => {
+    const regler = e.querySelector('input');
+    regler.addEventListener('input', () => {
+      const v = Math.min(2.5, Math.max(0.3, regler.value/100));
+      localStorage.setItem('ft_empf', String(v)); setze(v); zeigen(v);
+    });
+    for(const art of ['pointerdown','pointermove','pointerup'])
+      regler.addEventListener(art, ev => ev.stopPropagation());
+  });
 };
+
+/* ============ Menüs ohne Maus ============
+   Pfeiltasten wandern durch die sichtbaren Einträge, Eingabe wählt. */
+addEventListener('keydown', e => {
+  if(e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const bild = [...document.querySelectorAll('.screen.halb')].find(b => !b.classList.contains('hidden'));
+  if(!bild) return;
+  const mp = [...bild.querySelectorAll('.mp, .chip')].filter(m => !m.disabled && m.offsetParent);
+  if(!mp.length) return;
+  const i = mp.indexOf(document.activeElement), d = e.key === 'ArrowDown' ? 1 : -1;
+  mp[i < 0 ? 0 : (i + d + mp.length) % mp.length].focus();
+  e.preventDefault();
+});
+/* Beschriftung aller Tonschalter auf einmal */
+FTB.zeigeTon = an => document.querySelectorAll('.bTon').forEach(b => {
+  b.textContent = 'TON: ' + (an ? 'AN' : 'AUS'); b.classList.toggle('sel', an); });
+FTB.tonSchalter = schalte => document.querySelectorAll('.bTon').forEach(b => b.addEventListener('click', schalte));
 })();

@@ -4723,7 +4723,7 @@ function setMusic(on){
 
 function setSound(on){
   SND.on = on; FTBand.merkeTon(on);
-  $('bTon').textContent = 'TON: ' + (on ? 'AN' : 'AUS');
+  FTBand.zeigeTon(on);
   if(!SND.ctx) return;
   SND.master.gain.setTargetAtTime(on?1:0, SND.ctx.currentTime, 0.05);
 }
@@ -4982,6 +4982,7 @@ function resize(){
     hudTex.needsUpdate = true;
   }
   drawHud();
+  if(S.phase === 'pause') render();      // sonst stünde die Pause vor Schwarz
 }
 addEventListener('resize', resize);
 addEventListener('orientationchange', () => setTimeout(resize, 300));
@@ -5091,7 +5092,9 @@ function startGame(){
   FTBand.stand.neu();                // eine neue Kassette: Zeit und Akku auf Anfang
   S.phase = 'play';
   clock.getDelta();
-  toast('BAND LÄUFT', 2.0);
+  S.glitch = 1; S.yawT = MENUE.blick;
+  MON.group.visible = false;
+  toast('FINDE ' + CFG.tapes + ' BÄNDER\nRENN NICHT, WENN ES NAH IST', 4.5);
 }
 function pauseGame(){
   if(S.phase !== 'play') return;
@@ -5099,12 +5102,16 @@ function pauseGame(){
   steuerungLoslassen();
   if(document.pointerLockElement) document.exitPointerLock();
   $('pauseStats').innerHTML =
-    'BÄNDER ' + S.tapes + '/' + CFG.tapes + '<br>AKKU ' + Math.round(S.battery) + '%' +
-    '<br>ZEIT ' + fmtTime(S.t) + '<br>SEED ' + CFG.seed;
-  scPause.classList.remove('hidden');
+    'LEVEL 1 · DER FLUR<br>BÄNDER ' + S.tapes + '/' + CFG.tapes + ' · AKKU ' + Math.round(S.battery) +
+    '% · ZEIT ' + fmtTime(S.t);
+  scPause.classList.remove('hidden'); elHud.classList.add('hidden');
+  toastEl.classList.remove('on');
+  /* Ein letztes Bild ohne die Balken: sie stünden sonst unter der Liste. */
+  FTBand.anzeige(hudX, HUD_W, HUD_H, { zeit:S.t, kurz:true }); hudTex.needsUpdate = true;
+  render();
 }
 function resumeGame(){
-  scPause.classList.add('hidden');
+  scPause.classList.add('hidden'); elHud.classList.remove('hidden');
   S.phase = 'play';
   clock.getDelta();
   tonWecken();
@@ -5120,9 +5127,8 @@ function endScreen(title, text){
   $('endTitle').textContent = title;
   $('endText').innerHTML = text;
   $('endStats').innerHTML =
-    'BÄNDER ' + S.tapes + '/' + CFG.tapes + ' &nbsp;·&nbsp; ZEIT ' + fmtTime(S.t) +
-    '<br>SEED ' + CFG.seed;
-  scEnd.classList.remove('hidden');
+    'BÄNDER ' + S.tapes + '/' + CFG.tapes + ' · ZEIT ' + fmtTime(S.t);
+  scEnd.classList.remove('hidden'); toastEl.classList.remove('on');
   elHud.classList.add('hidden');
   bUse.classList.remove('on');
   if(document.pointerLockElement) document.exitPointerLock();
@@ -5497,7 +5503,10 @@ function step(dt){
   dust.position.set(camera.position.x, 0, camera.position.z);
   dustGeo.attributes.position.needsUpdate = true;
 
-  postMat.uniforms.uFade.value = Math.min(S.t*0.8, 1);
+  /* Das Bild steht schon, es lief ja hinter dem Titel. Nur ein kurzer
+     Riss, wenn die Kassette anläuft. */
+  postMat.uniforms.uFade.value = Math.min(1, postMat.uniforms.uFade.value + dt*0.8);
+  postMat.uniforms.uStatic.value = Math.max(0, 0.75 - S.t*2.0);
 
   HUDS.tapes = S.tapes; HUDS.battery = S.battery; HUDS.time = S.t;
   HUDS.stamina = S.stamina/CFG.staminaMax; HUDS.signal = signal; HUDS.nv = IN.nv;
@@ -5641,7 +5650,7 @@ function deathStep(dt){
   if(t > TOD.riss+0.45) postMat.uniforms.uFade.value = Math.max(0, 1-(t-TOD.riss-0.45)*1.5);
   else postMat.uniforms.uFade.value = Math.min(1, postMat.uniforms.uFade.value + dt*2.5);
   if(t > TOD.ende && scEnd.classList.contains('hidden')){
-    endScreen('END OF TAPE', 'Das Band bricht an dieser Stelle ab.<br>Was danach kommt, hat niemand gesehen.');
+    endScreen('ENDE DES BANDES', 'Das Band bricht an dieser Stelle ab.<br>Was danach kommt, hat niemand gesehen.');
   }
 }
 
@@ -5665,7 +5674,7 @@ function winStep(dt){
 }
 
 function render(){
-  postMat.uniforms.uTime.value = S.t;
+  postMat.uniforms.uTime.value = S.t + MENUE.t;
   postMat.uniforms.uGlitch.value = S.glitch;
   /* Drei Schritte: die Szene, die Aufnahme, die Wiedergabe. */
   renderer.setRenderTarget(rt);
@@ -5705,6 +5714,75 @@ function luftUniforms(){
   U.uDichte.value = (LAMPE.intensity/46) * 2.60 * CFG.vhs;
 }
 
+/* ---------- Das Bild hinter dem Titel ----------
+   Kein Standbild und kein Film: es ist die Halle dieses Bandes, gesehen
+   von genau der Stelle, an der man gleich steht. Wer startet, ist schon
+   da. Alle halbe Minute setzt die Lampe aus, und wenn sie wiederkommt,
+   steht für einen Augenblick jemand am Ende des Gangs. */
+const MENUE = { t:0, acc:0, bereit:false, blick:0, frei:0, naechst:14, spuk:0 };
+{
+  /* Wohin schaut es sich am weitesten? Eine Wand vor der Nase ist kein
+     Titelbild. Gezählt wird auch, was links und rechts davon frei ist. */
+  const weit = a => {
+    let d = 0.6;
+    while(d < 16 && losClear(S.pos.x, S.pos.z, S.pos.x - Math.sin(a)*d, S.pos.z - Math.cos(a)*d)) d += 0.6;
+    return d;
+  };
+  const N = 48, w = [];
+  for(let i=0;i<N;i++) w.push(weit(i/N*Math.PI*2));
+  let best = -1;
+  for(let i=0;i<N;i++){
+    const p = Math.min(w[i],12)*2 + Math.min(w[(i+2)%N],8) + Math.min(w[(i+N-2)%N],8);
+    if(p > best){ best = p; MENUE.blick = i/N*Math.PI*2; MENUE.frei = w[i]; }
+  }
+  /* Die Liste steht links, also gehört der Gang nach rechts. */
+  S.yaw = S.yawT = MENUE.blick + 0.34;
+}
+function titelBild(dt){
+  if(!MENUE.bereit || !scSplash.classList.contains('hidden')) return;
+  /* Dreißig Bilder reichen einem Titel, und das Telefon bleibt kühl. */
+  MENUE.acc += dt;
+  if(MENUE.acc < 1/31) return;
+  dt = Math.min(MENUE.acc, 0.05); MENUE.acc = 0;
+  const t = MENUE.t += dt;
+  if(innerWidth < innerHeight) S.yaw = MENUE.blick;       // hochkant steht die Liste unten
+  camera.position.set(S.pos.x + Math.sin(t*0.21)*0.05, S.eyeY + Math.sin(t*0.5)*0.012, S.pos.z + Math.cos(t*0.17)*0.05);
+  camera.rotation.set(-0.03 + Math.sin(t*0.53+1.7)*0.010, S.yaw + Math.sin(t*0.23)*0.045 + Math.sin(t*0.91)*0.004,
+                      Math.sin(t*0.31)*0.010);
+  /* Der Spuk: erst dunkel, dann da, dann dunkel, dann weg. */
+  MENUE.naechst -= dt;
+  if(MENUE.naechst <= 0 && MENUE.spuk <= 0){ MENUE.spuk = 2.6; MENUE.naechst = 24 + Math.random()*16;
+    LAMPENZUSTAND.dauer = 0.5; burst(0.5, 160, 0.16); }
+  if(MENUE.spuk > 0){
+    const vor = MENUE.spuk; MENUE.spuk -= dt;
+    if(vor > 2.2 && MENUE.spuk <= 2.2){
+      /* Mitten im Kegel und nah genug, dass man sie erkennt — sofern dort
+         Platz ist. Sonst bleibt es bei dem Aussetzer. */
+      such:
+      for(const d of [4.6, 5.6, 3.8, 6.6]) for(const a of [-0.10, -0.24, 0.02]){
+        const w = S.yaw + a, x = S.pos.x - Math.sin(w)*d, z = S.pos.z - Math.cos(w)*d;
+        if(!freeM(x, z) || !losClear(S.pos.x, S.pos.z, x, z)) continue;
+        MON.group.position.set(x, 0, z);
+        MON.group.rotation.set(0, w, 0);
+        MON.group.visible = true;
+        break such;
+      }
+    }
+    if(vor > 0.5 && MENUE.spuk <= 0.5) LAMPENZUSTAND.dauer = 0.5;
+    if(MENUE.spuk <= 0.15) MON.group.visible = false;
+  }
+  blendeSchritt(dt); lampeSchritt(dt, false); kabelSchritt(dt, t); updateLights(dt, t, 0);
+  if(MENUE.spuk > 2.2 || (MENUE.spuk > 0 && MENUE.spuk < 0.4)) LAMPE.intensity = HOF.intensity = NAHLICHT.intensity = 0;
+  /* Etwas heller als im Spiel: links liegt der Schatten der Liste drüber. */
+  renderer.toneMappingExposure = CFG.exposure * BLENDE * 1.7;
+  dust.position.set(camera.position.x, 0, camera.position.z);
+  S.glitch += ((Math.random() < 0.008 ? 0.7 : 0.07) - S.glitch) * Math.min(dt*7, 1);
+  postMat.uniforms.uFade.value = Math.min(1, postMat.uniforms.uFade.value + dt*0.9);
+  hudAcc += dt;
+  if(hudAcc > 0.08){ hudAcc = 0; FTBand.anzeige(hudX, HUD_W, HUD_H, { zeit:t, kurz:true }); hudTex.needsUpdate = true; }
+  render();
+}
+
 function frame(){
   requestAnimationFrame(frame);
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -5712,7 +5790,8 @@ function frame(){
   else if(S.phase === 'dead') deathStep(dt);
   else if(S.phase === 'faellt') fallStep(dt);
   else if(S.phase === 'won')  winStep(dt);
-  else if(S.phase === 'menu' || S.phase === 'pause') return;   // Bild einfrieren, Akku sparen
+  else if(S.phase === 'menu'){ titelBild(dt); return; }
+  else if(S.phase === 'pause') return;                         // Bild einfrieren, Akku sparen
   hudAcc += dt;
   if(hudAcc > 0.08){ hudAcc = 0; drawHud(); }
   render();
@@ -5721,8 +5800,17 @@ function frame(){
 applyDifficulty(diffKey);        // gespeicherte Wahl gilt sofort
 
 /* ---------- Menüfluss: Vorspann, Titel, Schwierigkeit, Briefing ---------- */
-const scSplash = $('scSplash'), scTitle = $('scTitle'), scDiff = $('scDiff'), scBrief = $('scBrief');
-const MENUS = [scSplash, scTitle, scDiff, scBrief, scPause, scEnd];
+const scSplash = $('scSplash'), scTitle = $('scTitle'), scBrief = $('scBrief');
+const MENUS = [scSplash, scTitle, scBrief, scPause, scEnd];
+const BLAETTER = [$('blHaupt'), $('blNeu'), $('blLevel'), $('blEinst')];
+function blatt(el){
+  for(const b of BLAETTER) b.classList.toggle('hidden', b !== el);
+  S.glitch = 0.9;                              // jedes Umblättern ruckt am Band
+}
+/* Jeder Tastendruck klingt nach Gerät. */
+document.addEventListener('click', e => {
+  if(e.target.closest && e.target.closest('.mp, .chip')) burst(0.035, 2600, 0.12);
+});
 function zeige(el){
   for(const m of MENUS) if(m) m.classList.add('hidden');
   if(el) el.classList.remove('hidden');
@@ -5751,6 +5839,7 @@ else {
   let offen = null;
   const setzen = (q) => {
     localStorage.setItem('ft_q', q);
+    sessionStorage.setItem('ft_blatt', '1');   // nach dem Neuladen wieder hier
     location.search = '?seed=' + CFG.seed;
   };
   document.querySelectorAll('.chip[data-q]').forEach(el => {
@@ -5781,14 +5870,18 @@ else {
     el => el.classList.toggle('sel', el.dataset.q === cur));
 }
 
-document.querySelectorAll('.diff[data-diff]').forEach(el => {
-  el.classList.toggle('sel', el.dataset.diff === diffKey);
-  el.addEventListener('click', () => {
-    document.querySelectorAll('.diff[data-diff]').forEach(o => o.classList.remove('sel'));
-    el.classList.add('sel');
-    applyDifficulty(el.dataset.diff);
-  });
-});
+const DIFFTEXT = {
+  baby:    '4 Bänder. Sie ist langsam, sieht schlecht und gibt schnell auf.',
+  normal:  '6 Bänder. So war das Band gedacht.',
+  extreme: '8 Bänder. Sie ist schneller als du, hört alles und lässt nicht mehr los.',
+};
+function zeigeGrad(){
+  document.querySelectorAll('.chip[data-diff]').forEach(o => o.classList.toggle('sel', o.dataset.diff === diffKey));
+  $('diffText').textContent = DIFFTEXT[diffKey];
+}
+zeigeGrad();
+document.querySelectorAll('.chip[data-diff]').forEach(el =>
+  el.addEventListener('click', () => { applyDifficulty(el.dataset.diff); zeigeGrad(); }));
 
 /* Ton und Musik starten bei der allerersten Berührung, egal wo.
    Ein Browser lässt vorher keinen Ton zu — das ist der früheste erlaubte
@@ -5809,26 +5902,32 @@ function tonWecken(){
     addEventListener(art, erstesMal, true);
 }
 
-$('bStart').addEventListener('click', () => {
-  tonWecken();
-  musikAn();
-  zeige(scDiff);
-});
-$('bBackTitle').addEventListener('click', () => zeige(scTitle));
+for(const id of ['bStart','bEbene0']) $(id).addEventListener('click', () => blatt($('blNeu')));
+$('bLevel').addEventListener('click', () => blatt($('blLevel')));
+$('bEinst').addEventListener('click', () => blatt($('blEinst')));
+document.querySelectorAll('#scTitle .zurueck').forEach(b => b.addEventListener('click', () => blatt($('blHaupt'))));
+if(sessionStorage.getItem('ft_blatt')){ sessionStorage.removeItem('ft_blatt'); blatt($('blEinst')); }
+/* Die Einweisung kommt von selbst nur beim allerersten Mal; danach liegt
+   sie in den Einstellungen. */
+let nurLesen = false;
 $('bPlay').addEventListener('click', () => {
-  applyDifficulty(diffKey);
-  zeige(scBrief);
+  nurLesen = false;
+  if(localStorage.getItem('ft_brief') === '1') startGame(); else zeige(scBrief);
 });
-scBrief.addEventListener('click', startGame);
+$('bHilfe').addEventListener('click', () => { nurLesen = true; zeige(scBrief); });
+scBrief.addEventListener('click', () => {
+  localStorage.setItem('ft_brief', '1');
+  if(nurLesen) zeige(scTitle); else startGame();
+});
 $('bResume').addEventListener('click', resumeGame);
 {
-  const bm = $('bMusic');
-  const zeigen = () => { bm.textContent = 'MUSIK: ' + (MUSIC.on ? 'AN' : 'AUS'); bm.classList.toggle('sel', MUSIC.on); };
+  const bm = document.querySelectorAll('.bMusic');
+  const zeigen = () => bm.forEach(b => { b.textContent = 'MUSIK: ' + (MUSIC.on ? 'AN' : 'AUS'); b.classList.toggle('sel', MUSIC.on); });
   zeigen();
-  bm.addEventListener('click', () => { setMusic(!MUSIC.on); zeigen(); });
+  bm.forEach(b => b.addEventListener('click', () => { setMusic(!MUSIC.on); zeigen(); }));
 }
-$('bTon').textContent = 'TON: ' + (SND.on ? 'AN' : 'AUS');
-$('bTon').addEventListener('click', () => setSound(!SND.on));
+FTBand.zeigeTon(SND.on);
+FTBand.tonSchalter(() => setSound(!SND.on));
 $('bQuit').addEventListener('click', () => location.reload());
 $('bNewSeed').addEventListener('click', () => { location.search = '?seed=' + (Math.random()*1e9|0); });
 
@@ -5842,17 +5941,23 @@ $('bNewSeed').addEventListener('click', () => { location.search = '?seed=' + (Ma
     { nr:1, knopf:$('bEbene1'), ziel: './poolrooms/index.html' },
     { nr:2, knopf:$('bEbene2'), ziel: './wiese/index.html' }
   ];
-  let etwas = false;
+  let letzte = null;
   for(const b of stellen){
     const da = EBENEN_DA && localStorage.getItem('ft_ebene' + b.nr) === '1';
-    b.knopf.classList.toggle('hidden', !da);
-    etwas = etwas || da;
-    b.knopf.addEventListener('click', () => {
+    b.hin = () => {
       musikStopp();
       FTBand.weiterNach(b.nr, b.ziel, '', FTBand.stand.zeit(), FTBand.stand.akku());
-    });
+    };
+    b.knopf.addEventListener('click', b.hin);
+    b.knopf.disabled = !da;
+    if(da) letzte = b; else b.knopf.querySelector('small').textContent = 'NOCH NICHT ERREICHT';
   }
-  $('weiterBox').classList.toggle('hidden', !etwas);
+  if(letzte){
+    $('bWeiterspielen').classList.remove('hidden');
+    $('weiterWo').textContent = 'LEVEL ' + (letzte.nr + 1);
+    $('bWeiterspielen').addEventListener('click', letzte.hin);
+  }
+  $('bLevel').classList.toggle('hidden', !EBENEN_DA);
 }
 $('bAgain').addEventListener('click', () => location.reload());
 $('bZumTitel').addEventListener('click', () => location.reload());
@@ -5870,10 +5975,12 @@ document.addEventListener('visibilitychange', () => {
     done = true;
     fill.style.width = '100%';
     btn.disabled = false;
-    btn.textContent = '● BAND EINLEGEN';
+    btn.textContent = 'NEUES SPIEL';
+    $('loadbar').classList.add('fertig');
     // Shader einmal übersetzen, damit der erste Schritt nicht ruckelt
     camera.position.copy(S.pos);
     render();
+    MENUE.bereit = true;
   };
   const poll = setInterval(() => {
     const total = Math.max(1, loadMgr.itemsTotal || 1);
@@ -6018,5 +6125,5 @@ window.FT = {
   toeten(){ MON.pos.set(S.pos.x - Math.sin(S.yaw)*2.5, 0, S.pos.z - Math.cos(S.yaw)*2.5); die(); },
   todZeit(t){ S.todFest = true; S.endT = t; S.todTon = 9; },
   MAT, THREE, scene, camera, POST: postMat, BAND: bandMat,
-  S, IN, MUSIC, SND, MON, EXIT,
+  S, IN, MUSIC, SND, MON, EXIT, MENUE,
 };

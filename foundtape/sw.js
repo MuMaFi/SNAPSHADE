@@ -1,5 +1,5 @@
 /* Found Tape — Offline-Cache. Alles liegt lokal, das Spiel läuft ohne Netz. */
-const CACHE = 'foundtape-v11';
+const CACHE = 'foundtape-v12';
 const FILES = [
   './', './index.html', './game.js', './band.js', './band.css', './manifest.webmanifest',
   './lib/three.min.js', './lib/GLTFLoader.js',

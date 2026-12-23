@@ -836,7 +836,7 @@ function schreckTon(){
 function tonSchalten(an){
   SND.an = an; FTB.merkeTon(an);
   if(SND.ctx) SND.master.gain.setTargetAtTime(an ? 0.9 : 0, SND.ctx.currentTime, 0.05);
-  $('bTon').textContent = 'TON: ' + (an ? 'AN' : 'AUS');
+  FTB.zeigeTon(an);
 }
 
 /* ======================= 9  Bildnachbearbeitung ======================= */
@@ -931,8 +931,10 @@ function spielStart(){
 function pause(){
   if(STAND.phase !== 'spiel') return;
   STAND.phase = 'pause'; allesLos(); zeige(scPause);
-  $('pauseStats').innerHTML = 'ZUM MAST ' + Math.round(mastAbstand()) + ' m<br>AKKU ' +
-    Math.round(NACHT.akku) + '%<br>ZEIT ' + FTB.uhr(zeitJetzt());
+  $('toast').classList.remove('on');
+  KETTE.anzeige({ zeit:zeitJetzt(), kurz:true });   // ohne die Balken unter der Liste
+  $('pauseStats').innerHTML = 'LEVEL 3 · DIE WIESE<br>MAST ' + Math.round(mastAbstand()) + ' m · AKKU ' + Math.round(NACHT.akku) +
+    '% · ZEIT ' + FTB.uhr(zeitJetzt());
   if(document.pointerLockElement) document.exitPointerLock();
 }
 function endBild(titel, text){
@@ -943,7 +945,7 @@ function endBild(titel, text){
     ' &nbsp;·&nbsp; ZEIT ' + FTB.uhr(zeitJetzt()) +
     '<br>GELAUFEN ' + Math.round(P.gelaufen) + ' m &nbsp;·&nbsp; SPRÜNGE ' +
     SIE.reduce((n,g) => n + g.spruenge, 0);
-  zeige(scEnd);
+  zeige(scEnd); $('toast').classList.remove('on');
   if(document.pointerLockElement) document.exitPointerLock();
 }
 function erwischt(g){
@@ -1174,8 +1176,8 @@ document.addEventListener('visibilitychange', () => {
   if(document.hidden){ if(STAND.phase === 'spiel') pause(); }
   else tonWecken();
 });
-$('bTon').textContent = 'TON: ' + (SND.an ? 'AN' : 'AUS');
-$('bTon').addEventListener('click', () => tonSchalten(!SND.an));
+FTB.zeigeTon(SND.an);
+FTB.tonSchalter(() => tonSchalten(!SND.an));
 $('bNeu').addEventListener('click', nochmal);
 $('bAgain').addEventListener('click', nochmal);
 for(const id of ['bQuit','bZumTitel'])

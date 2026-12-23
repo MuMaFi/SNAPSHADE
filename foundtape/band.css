@@ -53,6 +53,7 @@
   /* ---------- Meldungen ---------- */
   #toast{
     position:fixed; left:50%; top:24%; transform:translateX(-50%); z-index:5;
+    width:max-content; max-width:94vw;
     font-size:13px; letter-spacing:.24em; color:#efe4bd; text-shadow:0 0 12px rgba(0,0,0,.9);
     opacity:0; transition:opacity .45s; text-align:center; pointer-events:none; white-space:pre-line;
     padding:0 18px; line-height:1.9;
@@ -90,10 +91,8 @@
     width:min(300px,68vw); border:1px solid #24201a; filter:sepia(.35) contrast(1.06) brightness(.62);
     image-rendering:auto;
   }
-  #hint{ font-size:10.5px; opacity:.34; letter-spacing:.14em; }
   #loadbar{ width:min(300px,68vw); height:2px; background:#1a170f; }
   #loadfill{ height:100%; width:0%; background:#7a6a34; transition:width .3s; }
-  #endStats{ font-size:11px; letter-spacing:.2em; opacity:.55; line-height:2.2; }
   .hidden{ display:none !important; }
 
   /* ================= Vorspann, Titel, Schwierigkeit, Briefing ================= */
@@ -133,15 +132,14 @@
   @keyframes nameFlick{ 0%,96%,100%{ opacity:.92; } 97%{ opacity:.55; } 98%{ opacity:1; } }
 
   /* ---- Titel ---- */
-  #scTitle{ gap:0; }
-  .logoWrap{ position:relative; padding:6px 0 2px; }
+  .logoWrap{ position:relative; align-self:flex-start; }
   .logo{
-    position:relative; font-size:clamp(30px,10.5vw,80px); letter-spacing:.14em;
-    font-weight:700; line-height:1; margin:0 0 0 .14em; white-space:nowrap;
+    position:relative; font-size:clamp(30px, min(11vw, 15vh), 84px); letter-spacing:.06em;
+    font-weight:700; line-height:1; white-space:nowrap;
   }
   .logo span{ display:block; }
   .logo .l{ position:absolute; left:0; top:0; width:100%; }
-  .logo .base{ position:relative; color:#efe9d4; text-shadow:0 0 30px rgba(240,232,200,.30); }
+  .logo .base{ position:relative; color:#efe9d4; text-shadow:0 0 30px rgba(240,232,200,.30), 0 2px 14px #000; }
   .logo .r{ color:#e03a3a; mix-blend-mode:screen; animation:splitR 3.4s steps(2) infinite; }
   .logo .c{ color:#37c9d8; mix-blend-mode:screen; animation:splitC 3.4s steps(2) infinite; }
   @keyframes splitR{ 0%,100%{ transform:translate(-2.5px,0); } 47%{ transform:translate(-5px,1px); } 51%{ transform:translate(-1px,-1px); } }
@@ -156,56 +154,15 @@
     52%{ transform:translateX(-3px); }
     60%,100%{ opacity:1; transform:none; filter:none; }
   }
-  .logoWrap .sweep{                          /* Suchlauf über die Schrift */
-    position:absolute; left:-6%; right:-6%; height:26%; top:0; pointer-events:none;
-    background:linear-gradient(180deg, rgba(255,255,255,0), rgba(255,255,255,.16), rgba(255,255,255,0));
-    animation:sweepRun 5.5s 1.6s ease-in-out infinite;
-  }
-  @keyframes sweepRun{ 0%{ top:-30%; opacity:0; } 8%{ opacity:1; } 26%{ top:105%; opacity:0; } 100%{ top:105%; opacity:0; } }
-  .titleRule{
-    width:min(560px,86vw); height:2px; margin:16px 0 12px;
-    background:linear-gradient(90deg, transparent, #cfc2a0 18%, #cfc2a0 82%, transparent);
-    opacity:0; animation:fadeUp .7s 1.35s ease-out forwards;
-  }
-  .titleSub{
-    font-size:clamp(9px,2.5vw,12px); letter-spacing:.52em; opacity:0; color:#b7ad8c;
-    animation:fadeUp .8s 1.55s ease-out forwards; margin:0 0 0 .5em;
-  }
-  @keyframes fadeUp{ from{ opacity:0; transform:translateY(6px); } to{ opacity:.75; transform:none; } }
-  .lateIn{ opacity:0; animation:fadeUp .7s 2.0s ease-out forwards; }
-  .recRow{
-    position:absolute; top:calc(14px + env(safe-area-inset-top,0px)); left:16px; z-index:4;
-    display:flex; align-items:center; gap:8px; font-size:11px; letter-spacing:.24em; opacity:.75;
-  }
-  .tc{
-    position:absolute; top:calc(14px + env(safe-area-inset-top,0px)); right:16px; z-index:4;
-    font-size:11px; letter-spacing:.14em; opacity:.6;
-  }
-
-  /* ---- Schwierigkeit ---- */
-  .diffGrid{ display:flex; gap:10px; flex-wrap:wrap; justify-content:center; max-width:720px; }
-  .diff{
-    background:rgba(12,11,8,.5); border:1px solid #3a3222; color:#9b917a;
-    padding:14px 16px; width:206px; border-radius:3px; cursor:pointer;
-    font-family:inherit; text-align:left; transition:border-color .15s, color .15s, background .15s;
-  }
-  .diff .nm{ display:block; font-size:15px; letter-spacing:.30em; color:#c9bd94; margin-bottom:7px; }
-  .diff .ds{ display:block; font-size:10.5px; letter-spacing:.10em; line-height:1.75; opacity:.72; }
-  .diff.sel{ border-color:#b39a48; background:rgba(200,178,106,.10); color:#e8dcb2; }
-  .diff.sel .nm{ color:#f2e3ac; }
-  .diff[data-diff="extreme"].sel{ border-color:#b1503a; }
-  .diff[data-diff="extreme"].sel .nm{ color:#eeae92; }
-
-  /* ---- Briefing ---- */
-  #scBrief{ cursor:pointer; }
-  .brief{
-    max-width:40em; font-size:clamp(11px,2.9vw,14px); letter-spacing:.10em; line-height:2.15;
-    opacity:.82; color:#ded4b4;
-  }
-  .brief b{ color:#f0e2ac; font-weight:400; }
-  .objective{
-    border-left:2px solid #6d5c28; padding-left:14px; margin:4px 0 0; text-align:left;
-  }
+  /* ---- Einweisung ---- */
+  #scBrief{ cursor:pointer; background:rgba(0,0,0,.84); }
+  .reihe{ display:flex; align-items:center; justify-content:center; gap:clamp(18px,4vw,40px); text-align:left; margin:auto 0; }
+  .reihe > div{ display:flex; flex-direction:column; gap:14px; max-width:400px; }
+  .screen .brief, .screen #hint{ opacity:1; letter-spacing:.04em; color:#cfc7aa; }
+  .screen .brief{ font-size:clamp(12px,3.9vh,15px); line-height:1.7; }
+  .screen #hint{ font-size:12px; line-height:1.75; }
+  .reihe b{ color:#f0e2ac; font-weight:700; }
+  html:not(.maus) .nurMaus{ display:none; }
   .tapHint{
     font-size:11px; letter-spacing:.34em; color:#c8b26a; opacity:.85;
     animation:tapPulse 1.8s ease-in-out infinite; margin-top:6px;
@@ -214,35 +171,86 @@
 
 
   @media (max-aspect-ratio: 1/1){
+    .reihe{ flex-direction:column; }
     #photo{ width:min(300px,64vw); }
   }
   @media (max-height: 540px){
+    #scEnd .osd .herkunft, #blEinst .herkunft{ display:block; margin-top:2px; }
     #photo{ width:min(200px,26vw); }
     .screen h1{ font-size:15px; }
     .screen p{ font-size:11px; line-height:1.8; }
-    #hint{ font-size:9.5px; }
     button.big{ padding:11px 20px; min-width:200px; }
     .screen{ gap:9px; }
-    .diff{ padding:10px 12px; width:176px; }
-    .diff .nm{ font-size:13px; margin-bottom:4px; }
-    .diff .ds{ font-size:9.5px; line-height:1.6; }
-    .brief{ line-height:1.9; }
   }
 
-/* Empfindlichkeit des Umsehens — Wunsch aus dem Spieltest: manchen ist das
-   Wischen zu träge, anderen zu fahrig. */
-.empfBlock{display:flex; flex-direction:column; align-items:center; gap:7px; margin:2px 0}
-.empfBlock label{font-size:10px; letter-spacing:.22em; opacity:.6}
-.empfBlock b{font-weight:400; color:#e8d49a}
-#empfRegler{-webkit-appearance:none; appearance:none; width:min(260px,64vw); height:22px;
-  background:transparent; cursor:pointer}
-#empfRegler::-webkit-slider-runnable-track{height:3px; background:#3a3222; border-radius:2px}
-#empfRegler::-moz-range-track{height:3px; background:#3a3222; border-radius:2px}
-#empfRegler::-webkit-slider-thumb{-webkit-appearance:none; appearance:none;
-  width:20px; height:20px; margin-top:-9px; border-radius:50%;
-  background:#0c0b08; border:1px solid #a08a3c}
-#empfRegler::-moz-range-thumb{width:20px; height:20px; border-radius:50%;
-  background:#0c0b08; border:1px solid #a08a3c}
+/* ================= Das Menü =================
+   Titel, Pause und Ende sehen gleich aus: links eine Liste wie im Sucher
+   eines Camcorders, rechts läuft (oder steht) das Bild weiter. */
+.screen.halb{ background:linear-gradient(90deg, rgba(0,0,0,.86) 0, rgba(0,0,0,.66) 34%, rgba(0,0,0,.12) 72%, rgba(0,0,0,0) 100%);
+  align-items:flex-start; text-align:left; padding-left:calc(34px + env(safe-area-inset-left,0px)); }
+.osd{ display:flex; flex-direction:column; gap:clamp(8px,2.6vh,20px); width:min(430px,100%); margin:auto 0; }
+.screen .osd h1{ margin:0; font-size:clamp(20px,6.4vh,34px); font-weight:700; letter-spacing:.14em; color:#efe9d4; opacity:1;
+  text-shadow:-2px 0 0 rgba(224,58,58,.55), 2px 0 0 rgba(55,201,216,.5), 0 2px 12px #000; }
+.blatt{ display:flex; flex-direction:column; gap:clamp(2px,.8vh,6px); animation:blattEin .28s steps(5); }
+@keyframes blattEin{ from{ opacity:0; transform:translateX(-14px); } }
+.mp{
+  position:relative; display:flex; align-items:center; gap:14px; width:100%;
+  min-height:clamp(38px,10.6vh,50px); padding:0 14px 0 34px; margin-left:-14px;
+  background:none; border:0; border-radius:2px; cursor:pointer; text-align:left;
+  font:700 clamp(14px,4.3vh,19px)/1 "Courier New",Courier,monospace; letter-spacing:.14em;
+  color:#e6dfc4; text-shadow:0 1px 8px #000, 0 0 2px #000;
+}
+.mp::before{ content:''; position:absolute; left:12px; top:50%; width:0; height:0; margin-top:-6px;
+  border-left:10px solid var(--amber); border-top:6px solid transparent; border-bottom:6px solid transparent; opacity:0; }
+.mp small{ font-size:.66em; font-weight:400; letter-spacing:.14em; color:var(--amber); }
+.mp:not(:disabled)::before{ opacity:.28; }
+/* Der eine Eintrag, den man meistens will, ist angestrichen. */
+#bWeiterspielen::before, #bWeiterspielen.hidden + #bStart:not(:disabled)::before, #bPlay::before,
+#bResume::before, #bAgain::before{ opacity:1; }
+#bWeiterspielen, #bWeiterspielen.hidden + #bStart:not(:disabled), #bPlay, #bResume, #bAgain{ color:#ffeeb4; }
+.mp:focus{ outline:none; }
+.mp:active, .mp:focus-visible{ background:var(--amber); color:#0c0a05; text-shadow:none; }
+@media (hover:hover){ .mp:hover:not(:disabled){ background:var(--amber); color:#0c0a05; text-shadow:none; }
+  .mp:hover:not(:disabled) small{ color:#3a2f10; } .mp:hover:not(:disabled)::before{ border-left-color:#0c0a05; opacity:1 !important; } }
+.mp:active small, .mp:focus-visible small{ color:#3a2f10; }
+.mp:active::before, .mp:focus-visible::before{ border-left-color:#0c0a05; opacity:1 !important; }
+.mp:disabled{ color:#8b846c; cursor:default; }
+.mp:disabled small{ color:#8b846c; }
+.mp.zurueck{ color:#a89f80; }
+.mp.zurueck::before{ transform:rotate(180deg); }
+.screen .osd p{ margin:0; max-width:none; opacity:1; }
+.screen .osd p.kopf{ font-size:11px; letter-spacing:.24em; line-height:1.4; color:var(--amber); padding:4px 0 2px; }
+.screen .osd p.text{ font-size:12px; letter-spacing:.06em; line-height:1.65; color:#c9c1a4; text-shadow:0 1px 6px #000; }
+.osd #diffText{ min-height:3.3em; padding:4px 0; }
+.wahlreihe{ display:flex; flex-wrap:wrap; gap:8px; padding:4px 0; }
+.wahlreihe .chip{ min-height:38px; background:rgba(0,0,0,.42); border-color:#5b5136; color:#c4bb9c; letter-spacing:.1em; }
+.wahlreihe .chip.sel{ background:var(--amber); border-color:var(--amber); color:#0c0a05; font-weight:700; }
+.empf{ display:flex; flex-wrap:wrap; align-items:center; gap:0 8px; padding:4px 0 0; font-size:11px; letter-spacing:.14em; color:#c4bb9c; }
+.empf b{ display:inline; font-weight:700; color:#efe2ae; }
+.empf input{ -webkit-appearance:none; appearance:none; flex:0 0 min(300px,100%); margin:0; height:30px; background:transparent; cursor:pointer; }
+.empf input::-webkit-slider-runnable-track{ height:4px; background:#5b5136; border-radius:2px; }
+.empf input::-moz-range-track{ height:4px; background:#5b5136; border-radius:2px; }
+.empf input::-webkit-slider-thumb{ -webkit-appearance:none; width:22px; height:22px; margin-top:-9px; border-radius:3px; background:var(--amber); border:0; }
+.empf input::-moz-range-thumb{ width:22px; height:22px; border-radius:3px; background:var(--amber); border:0; }
+/* Das Logo bleibt stehen, nur die Blätter darunter wechseln. */
+#scTitle .osd{ margin:0; }
+#scTitle{ justify-content:flex-start; padding-top:max(16px, 9vh); padding-bottom:12px; }
+#scTitle #loadbar{ width:min(300px,70vw); }
+#loadbar.fertig{ visibility:hidden; }
+@media (max-height:420px){
+  .screen.halb{ padding-top:14px; padding-bottom:10px; }
+  .wahlreihe{ padding:2px 0; } .wahlreihe .chip{ min-height:34px; padding:6px 12px; }
+  .screen .osd p.text{ line-height:1.45; } .osd #diffText{ min-height:2.9em; }
+  .screen .osd .herkunft{ font-size:8px; line-height:1.3; margin:0; }
+  #scTitle .osd{ gap:6px; } #scTitle{ padding-top:max(12px, 6vh); }
+  .mp{ min-height:clamp(34px,10vh,42px); }
+}
+@media (max-aspect-ratio:1/1){
+  #scTitle{ justify-content:flex-end; } #scTitle .osd{ min-height:390px; }
+  .screen.halb{ background:linear-gradient(0deg, rgba(0,0,0,.88) 0, rgba(0,0,0,.6) 50%, rgba(0,0,0,.1) 85%, transparent);
+    padding:0 26px calc(34px + var(--safe-b)); }
+  .osd{ margin:auto 0 0; }
+}
 
 /* ---------- Am Rechner lenkt die Maus, nicht die Wischfläche ---------- */
 .maus #zoneMove, .maus #zoneLook{ display:none; }

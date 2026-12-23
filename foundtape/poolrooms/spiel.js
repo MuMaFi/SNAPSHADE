@@ -2505,7 +2505,7 @@ function herz(dt){
 function tonSchalten(an){
   SND.an = an; FTB.merkeTon(an);
   if(SND.ctx) SND.master.gain.setTargetAtTime(an ? 0.9 : 0, SND.ctx.currentTime, 0.05);
-  $('bTon').textContent = 'TON: ' + (an ? 'AN' : 'AUS');
+  FTB.zeigeTon(an);
 }
 
 /* ======================= 10  Schieber, Luke, Pegel ======================= */
@@ -2800,8 +2800,10 @@ function spielStart(){
 function pause(){
   if(S.phase !== 'spiel') return;
   S.phase = 'pause'; allesLos(); spielen(false);
-  $('pauseStats').innerHTML = 'SCHIEBER ' + offenZahl() + '/3<br>AKKU ' + Math.round(NACHT.akku) +
-    '%<br>ZEIT ' + FTB.uhr(zeitJetzt()) + '<br>ZURÜCKGESPULT ' + S.tode + ' ×';
+  $('toast').classList.remove('on');
+  KETTE.anzeige({ zeit:zeitJetzt(), kurz:true }); zeichnen();   // ohne die Balken unter der Liste
+  $('pauseStats').innerHTML = 'LEVEL 2 · POOLROOMS<br>SCHIEBER ' + offenZahl() + '/3 · AKKU ' + Math.round(NACHT.akku) +
+    '% · ZEIT ' + FTB.uhr(zeitJetzt());
   if(document.pointerLockElement) document.exitPointerLock();
 }
 function weiter(){ if(S.phase === 'pause'){ S.phase = 'spiel'; spielen(true); tonWecken(); } }
@@ -2981,6 +2983,7 @@ function groesse(){
   camera.aspect = w/h; camera.updateProjectionMatrix();
   KETTE.groesse(w, h, Q.sicht);
   if(spiegelRT) spiegelRT.setSize(Math.round(w*Q.spiegel), Math.round(h*Q.spiegel));
+  if(S.phase === 'pause') zeichnen();
 }
 addEventListener('resize', groesse);
 groesse();
@@ -3036,8 +3039,8 @@ camera.rotation.set(-0.16, -2.35, 0, 'YXZ');
 $('bResume').addEventListener('click', weiter);
 $('bHalt').addEventListener('click', () => { if(S.phase !== 'pause') return;
   zumHalt(); monFern(8); S.phase = 'spiel'; spielen(true); tonWecken(); });
-$('bTon').textContent = 'TON: ' + (SND.an ? 'AN' : 'AUS');
-$('bTon').addEventListener('click', () => tonSchalten(!SND.an));
+FTB.zeigeTon(SND.an);
+FTB.tonSchalter(() => tonSchalten(!SND.an));
 $('bNeu').addEventListener('click', () => { neuStart(); S.phase = 'spiel'; spielen(true); tonWecken(); });
 $('bQuit').addEventListener('click', () => location.href = '../index.html');
 FTB.empfindlichkeit(v => { EMPF = v; });

@@ -28,21 +28,22 @@
 <div id="toast"></div>
 
 <!-- ======== Pause ======== -->
-<div class="screen hidden" id="scPause">
-  <h1 style="font-size:14px">PAUSE</h1>
-  <div class="rule"></div>
-  <p id="pauseStats"></p>
-  <div class="empfBlock">
-    <label for="empfRegler">EMPFINDLICHKEIT <b id="empfWert">1.0×</b></label>
-    <input type="range" id="empfRegler" min="30" max="250" step="5" value="100">
+<div class="screen halb hidden" id="scPause">
+  <div class="osd">
+    <h1>PAUSE</h1>
+    <p class="text" id="pauseStats"></p>
+    <div class="blatt">
+      <button class="mp" id="bResume">WEITER</button>
+      <button class="mp" id="bHalt">ICH STECKE FEST</button>
+      <button class="mp" id="bNeu">VON VORN</button>
+      <button class="mp" id="bQuit">ZUM TITEL</button>
+      <div class="wahlreihe">
+        <button class="chip bTon">TON: AN</button>
+      </div>
+      <label class="empf">EMPFINDLICHKEIT <b></b>
+        <input type="range" min="30" max="250" step="5" value="100"></label>
+    </div>
   </div>
-  <button class="big" id="bResume">WEITER</button>
-  <div class="row">
-    <button class="chip" id="bTon">TON: AN</button>
-    <button class="chip" id="bHalt">ICH STECKE FEST</button>
-    <button class="chip" id="bNeu">VON VORN</button>
-  </div>
-  <button class="chip" id="bQuit">ABBRECHEN</button>
 </div>
 
 <script type="importmap">

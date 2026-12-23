@@ -37,112 +37,118 @@
   <h1 class="mumafi">MUMAFI</h1>
 </div>
 
-<!-- ======== Titelbildschirm ======== -->
-<div class="screen vhs hidden" id="scTitle">
-  <div class="band"></div>
-  <div class="recRow"><span class="rec"></span> REC</div>
-  <div class="tc" id="titleTc">10/17/1989</div>
-
-  <div class="logoWrap">
-    <div class="logo">
-      <span class="l r">FOUND TAPE</span>
-      <span class="l c">FOUND TAPE</span>
-      <span class="base">FOUND TAPE</span>
+<!-- ======== Titel ========
+     Kein eigenes Bild: dahinter läuft die Halle weiter, in der man gleich
+     steht. Eine Liste, vier Blätter, immer an derselben Stelle. -->
+<div class="screen halb hidden" id="scTitle">
+  <div class="osd">
+    <div class="logoWrap">
+      <div class="logo">
+        <span class="l r">FOUND TAPE</span>
+        <span class="l c">FOUND TAPE</span>
+        <span class="base">FOUND TAPE</span>
+      </div>
     </div>
-    <div class="sweep"></div>
-  </div>
-  <div class="titleRule"></div>
-  <p class="titleSub" id="titleSub">LOST FOOTAGE</p>
-
-  <div class="lateIn" style="display:flex;flex-direction:column;align-items:center;gap:12px;margin-top:22px">
     <div id="loadbar"><div id="loadfill"></div></div>
-    <button class="big" id="bStart" disabled>BAND WIRD GELESEN …</button>
-    <div id="weiterBox" class="row hidden" style="align-items:center">
-      <span style="font-size:9px;letter-spacing:.3em;color:#6d6449">WEITERSPIELEN</span>
-      <button class="chip" id="bEbene1">EBENE 1</button>
-      <button class="chip" id="bEbene2">EBENE 2</button>
+
+    <div class="blatt" id="blHaupt">
+      <button class="mp hidden" id="bWeiterspielen">WEITERSPIELEN<small id="weiterWo"></small></button>
+      <button class="mp" id="bStart" disabled>BAND WIRD GELESEN …</button>
+      <button class="mp" id="bLevel">LEVEL</button>
+      <button class="mp" id="bEinst">EINSTELLUNGEN</button>
     </div>
-    <p class="herkunft">Sirenenkopf: „Test“ von SIREN HEAD FANS (sketchfab.com/Garrys-Mod), Lizenz CC-BY-4.0.</p>
+
+    <div class="blatt hidden" id="blNeu">
+      <p class="kopf">SCHWIERIGKEIT</p>
+      <div class="wahlreihe">
+        <button class="chip" data-diff="baby">BABY</button>
+        <button class="chip" data-diff="normal">NORMAL</button>
+        <button class="chip" data-diff="extreme">EXTREME</button>
+      </div>
+      <p class="text" id="diffText"></p>
+      <button class="mp" id="bPlay">BAND EINLEGEN</button>
+      <button class="mp zurueck">ZURÜCK</button>
+    </div>
+
+    <div class="blatt hidden" id="blLevel">
+      <p class="kopf">LEVEL</p>
+      <button class="mp" id="bEbene0">LEVEL 1<small>DER FLUR</small></button>
+      <button class="mp" id="bEbene1">LEVEL 2<small>POOLROOMS</small></button>
+      <button class="mp" id="bEbene2">LEVEL 3<small>DIE WIESE</small></button>
+      <button class="mp zurueck">ZURÜCK</button>
+    </div>
+
+    <div class="blatt hidden" id="blEinst">
+      <p class="kopf">BILDQUALITÄT</p>
+      <div class="wahlreihe">
+        <button class="chip" data-q="low">NIEDRIG</button>
+        <button class="chip" data-q="mid">MITTEL</button>
+        <button class="chip" data-q="ultra">HOCH</button>
+      </div>
+      <div class="wahlreihe">
+        <button class="chip bTon">TON: AN</button>
+        <button class="chip bMusic">MUSIK: AN</button>
+        <button class="chip" id="bHilfe">STEUERUNG</button>
+      </div>
+      <label class="empf">EMPFINDLICHKEIT <b></b>
+        <input type="range" min="30" max="250" step="5" value="100"></label>
+      <button class="mp zurueck">ZURÜCK</button>
+      <p class="herkunft">Sirenenkopf: „Test“ von SIREN HEAD FANS (sketchfab.com/Garrys-Mod), Lizenz CC-BY-4.0.</p>
+    </div>
   </div>
-</div>
-
-<!-- ======== Schwierigkeit ======== -->
-<div class="screen vhs hidden" id="scDiff">
-  <div class="band"></div>
-  <h1 style="font-size:clamp(13px,3.4vw,17px)">SCHWIERIGKEIT</h1>
-  <div class="rule"></div>
-
-  <div class="diffGrid">
-    <button class="diff" data-diff="baby">
-      <span class="nm">BABY</span>
-      <span class="ds">4 Bänder · sie ist langsam,<br>sieht schlecht und gibt schnell auf</span>
-    </button>
-    <button class="diff sel" data-diff="normal">
-      <span class="nm">NORMAL</span>
-      <span class="ds">6 Bänder · so war das Band<br>gedacht</span>
-    </button>
-    <button class="diff" data-diff="extreme">
-      <span class="nm">EXTREME</span>
-      <span class="ds">8 Bänder · sie ist schneller als du,<br>hört alles und lässt nicht mehr los</span>
-    </button>
-  </div>
-
-  <p style="font-size:10px;letter-spacing:.2em;opacity:.38;margin-top:2px">BILDQUALITÄT</p>
-  <div class="row">
-    <button class="chip" data-q="low">NIEDRIG</button>
-    <button class="chip sel" data-q="mid">MITTEL</button>
-    <button class="chip" data-q="ultra">HOCH</button>
-  </div>
-
-  <button class="big" id="bPlay" style="margin-top:14px">▶ PLAY</button>
-  <button class="chip" id="bBackTitle">ZURÜCK</button>
 </div>
 
 <!-- ======== Briefing ======== -->
-<div class="screen vhs hidden" id="scBrief">
-  <div class="band"></div>
-  <div class="recRow"><span class="rec"></span> REC</div>
-  <img id="photo" src="assets/photo.jpg" alt="Standbild vom Band">
-  <p class="brief objective">
-    Du bist mit einem Camcorder in <b>Sublevel 0</b> aufgewacht.<br>
-    Finde die <b id="tapeGoal">6</b> verlorenen Bänder.<br>
-    Danach öffnet sich der <b>Ausgang</b>.<br>
-    Etwas läuft hier unten mit dir mit — <b>renn nicht, wenn es nah ist</b>.
-  </p>
-  <p id="hint" style="margin-top:4px">
-    links ziehen = laufen &nbsp;·&nbsp; rechts ziehen = umsehen<br>
-    RENNEN halten &nbsp;·&nbsp; NV = Nachtsicht (Akku)<br>
-    Tastatur: WASD · Maus · Shift · F · E
-  </p>
-  <p class="tapHint">TAP ANYWHERE TO CONTINUE</p>
+<div class="screen hidden" id="scBrief">
+  <div class="reihe">
+    <img id="photo" src="assets/photo.jpg" alt="Standbild vom Band">
+    <div>
+      <p class="brief">
+        Du bist mit einem Camcorder in der Hand hier unten aufgewacht.
+        Finde die <b><span id="tapeGoal">6</span> Bänder</b>, dann öffnet sich der <b>Ausgang</b>.
+        Etwas läuft hier unten mit dir mit. <b>Renn nicht, wenn es nah ist.</b>
+      </p>
+      <p id="hint">
+        <b>Links ziehen</b> laufen<br>
+        <b>Rechts ziehen</b> umsehen<br>
+        <b>NV</b> Nachtsicht, kostet Akku<br>
+        <span class="nurMaus"><b>Tastatur</b> WASD, Maus, Shift, F, E</span>
+      </p>
+      <p class="tapHint">ANTIPPEN ZUM WEITERMACHEN</p>
+    </div>
+  </div>
 </div>
 
 <!-- ======== Pause ======== -->
-<div class="screen hidden" id="scPause">
-  <h1 style="font-size:14px">PAUSE</h1>
-  <div class="rule"></div>
-  <p id="pauseStats"></p>
-  <div class="empfBlock">
-    <label for="empfRegler">EMPFINDLICHKEIT <b id="empfWert">1.0×</b></label>
-    <input type="range" id="empfRegler" min="30" max="250" step="5" value="100">
+<div class="screen halb hidden" id="scPause">
+  <div class="osd">
+    <h1>PAUSE</h1>
+    <p class="text" id="pauseStats"></p>
+    <div class="blatt">
+      <button class="mp" id="bResume">WEITER</button>
+      <button class="mp" id="bNewSeed">VON VORN</button>
+      <button class="mp" id="bQuit">ZUM TITEL</button>
+      <div class="wahlreihe">
+        <button class="chip bTon">TON: AN</button>
+        <button class="chip bMusic">MUSIK: AN</button>
+      </div>
+      <label class="empf">EMPFINDLICHKEIT <b></b>
+        <input type="range" min="30" max="250" step="5" value="100"></label>
+    </div>
   </div>
-  <button class="big" id="bResume">WEITER</button>
-  <div class="row">
-    <button class="chip" id="bTon">TON: AN</button>
-    <button class="chip" id="bMusic">MUSIK: AN</button>
-    <button class="chip" id="bNewSeed">NEUES BAND</button>
-  </div>
-  <button class="chip" id="bQuit">ABBRECHEN</button>
 </div>
 
 <!-- ======== Ende ======== -->
-<div class="screen hidden" id="scEnd">
-  <h1 id="endTitle">END OF TAPE</h1>
-  <div class="rule"></div>
-  <p id="endText"></p>
-  <p id="endStats"></p>
-  <button class="big" id="bAgain">NOCHMAL ABSPIELEN</button>
-  <button class="chip" id="bZumTitel">ZURÜCK ZUM TITEL</button>
+<div class="screen halb hidden" id="scEnd">
+  <div class="osd">
+    <h1 id="endTitle">ENDE DES BANDES</h1>
+    <p class="text" id="endText"></p>
+    <p class="text" id="endStats"></p>
+    <div class="blatt">
+      <button class="mp" id="bAgain">NOCHMAL ABSPIELEN</button>
+      <button class="mp" id="bZumTitel">ZUM TITEL</button>
+    </div>
+  </div>
 </div>
 
 <script src="lib/three.min.js"></script>
