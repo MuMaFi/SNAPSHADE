@@ -1,4 +1,5 @@
 import * as T from 'three';
+const FTB = window.FTBand;           // band.js: was alle Ebenen teilen
 
 /* ======================================================================
    FOUND TAPE · EBENE 1 — POOLROOMS
@@ -20,8 +21,8 @@ const QUAL = {
   high: { spiegel:0.62, brechung:0.6, kaustik:1, schatten:true, wellen:4, sicht:1.0 },
 };
 const IS_TOUCH = matchMedia('(hover: none)').matches || 'ontouchstart' in window;
-let qKey = localStorage.getItem('pr_q') || (IS_TOUCH ? 'low' : 'high');
-if(!QUAL[qKey]) qKey = 'mid';
+/* Eingestellt wird einmal, vorn im Titelbild, und es gilt für alles. */
+const qKey = { low:'low', mid:'mid', ultra:'high' }[FTB.stufe()];
 let Q = QUAL[qKey];
 
 const GRADE = {
@@ -29,8 +30,7 @@ const GRADE = {
   normal: { luft:24, jagd:1.55, wittert:1.00, name:'Normal' },
   tief:   { luft:18, jagd:1.85, wittert:1.45, name:'Tief' },
 };
-let gKey = localStorage.getItem('pr_diff') || 'normal';
-if(!GRADE[gKey]) gKey = 'normal';
+const gKey = { baby:'ruhig', normal:'normal', extreme:'tief' }[FTB.grad()];
 let GR = GRADE[gKey];
 
 const $ = id => document.getElementById(id);
@@ -50,7 +50,7 @@ renderer.shadowMap.enabled = Q.schatten;
 renderer.shadowMap.type = T.PCFSoftShadowMap;
 
 const scene  = new T.Scene();
-const camera = new T.PerspectiveCamera(72, 16/9, 0.05, 260);
+const camera = new T.PerspectiveCamera(FTB.SICHT, 16/9, 0.05, 260);
 
 const LUFT_NEBEL   = new T.Color(0x172a2e);
 const WASSER_NEBEL = new T.Color(0x0b383e);
@@ -1566,117 +1566,10 @@ kellerNetz.frustumCulled = false; kellerNetz.renderOrder = 5;
 scene.add(kellerNetz);
 
 /* ======================= 6  Bildnachbearbeitung ======================= */
-/* Das Band läuft noch. Körnung, Zeilen, ein bisschen Farbversatz — und
-   unter Wasser legt sich alles schief und grün darüber. */
-/* Halbe Fließkomma: three schaltet Tonemapping ab, sobald in ein
-   Zwischenbild gerendert wird. Die Spitzen müssen also ungeklemmt hier
-   ankommen und werden erst im Nachbearbeitungsschritt belichtet — sonst
-   brennt jede helle Fläche zu reinem Weiß aus. */
-const bildRT = new T.WebGLRenderTarget(16, 16, {
-  minFilter:T.LinearFilter, magFilter:T.LinearFilter, type:T.HalfFloatType });
-const postScene = new T.Scene();
-const postCam = new T.OrthographicCamera(-1,1,1,-1,0,1);
-const postMat = new T.ShaderMaterial({
-  uniforms: {
-    uBild:   { value: bildRT.texture },
-    uZeit:   { value: 0 },
-    uNass:   { value: 0 },     // 0..1 Kopf unter Wasser
-    uLuft:   { value: 1 },     // 1 = voll
-    uNah:    { value: 0 },     // Gefahr
-    uSpul:   { value: 0 },     // Bandrücklauf beim Tod
-    uVhs:    { value: 0.42 },  // dieselben Werte wie in Ebene 0
-    uLens:   { value: 0.34 },
-    uPixel:  { value: new T.Vector2(1,1) },
-    uAus:    { value: new T.Vector2(1,1) },
-  },
-  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
-  fragmentShader: `
-    precision highp float;
-    uniform sampler2D uBild;
-    uniform float uZeit, uNass, uLuft, uNah, uSpul, uVhs, uLens;
-    uniform vec2 uPixel, uAus;
-    varying vec2 vUv;
-    float lrm(vec2 c){ return fract(sin(dot(c, vec2(12.9898,78.233))) * 43758.5453); }
-    /* Weiches Rauschen: zwischen den Stützstellen wird überblendet. Hartes
-       Punktrauschen sieht aus wie ein Fehler im Bildspeicher, nicht wie Korn. */
-    float weich(vec2 p){
-      vec2 i = floor(p), f = fract(p);
-      f = f*f*(3.0-2.0*f);
-      float a = lrm(i), b = lrm(i+vec2(1.0,0.0));
-      float c2 = lrm(i+vec2(0.0,1.0)), d = lrm(i+vec2(1.0,1.0));
-      return mix(mix(a,b,f.x), mix(c2,d,f.x), f.y);
-    }
-    vec3 hi(vec2 p){ return max(texture2D(uBild, clamp(p,0.002,0.998)).rgb - 0.80, 0.0); }
-    vec3 bloom(vec2 p){
-      vec2 r = vec2(0.008,0.011);
-      vec3 s = hi(p+vec2(r.x,0.))+hi(p-vec2(r.x,0.))+hi(p+vec2(0.,r.y))+hi(p-vec2(0.,r.y))
-            + hi(p+r*0.7)+hi(p-r*0.7)+hi(p+vec2(r.x,-r.y)*0.7)+hi(p+vec2(-r.x,r.y)*0.7);
-      vec2 w = r*2.8;
-      s += hi(p+vec2(w.x,0.))+hi(p-vec2(w.x,0.))+hi(p+vec2(0.,w.y))+hi(p-vec2(0.,w.y));
-      return s/12.0;
-    }
-    void main(){
-      float V = uVhs;
-      vec2 uv = vUv;
-      /* Linse: dieselbe Tonne wie in Ebene 0 */
-      vec2 cc = uv - 0.5;
-      float r2 = dot(cc,cc);
-      uv = 0.5 + cc*(1.0 + uLens*r2)/(1.0 + uLens*0.22);
-      /* Unter Wasser schiebt sich das Bild in langsamen Wellen */
-      if(uNass > 0.001){
-        uv.x += sin(uv.y*11.0 + uZeit*1.7) * 0.0045 * uNass;
-        uv.y += sin(uv.x*13.0 - uZeit*1.3) * 0.0035 * uNass;
-      }
-      /* Kopfspur, Bandlauf, Blockversatz */
-      uv.x += sin(uv.y*88.0 + uZeit*2.4)*0.0011*V*(1.0 + uSpul*3.0);
-      float bandPos = fract(uZeit*0.10);
-      float band = smoothstep(0.045, 0.0, abs(uv.y-bandPos))*V;
-      uv.x += band*(lrm(vec2(uv.y, floor(uZeit*30.0)))-0.5)*0.028*(0.3 + uSpul*1.4);
-      float row = floor(uv.y*48.0);
-      float blk = step(0.995 - uSpul*0.30, lrm(vec2(row, floor(uZeit*14.0))));
-      uv.x += blk*(lrm(vec2(row,uZeit))-0.5)*0.15*(0.06 + uSpul)*(0.35 + V);
-      uv = clamp(uv, 0.002, 0.998);
-      float ca = (0.0010 + uSpul*0.006 + band*0.002 + uNass*0.0015)*(0.4 + V*0.6);
-      vec3 col;
-      col.r = texture2D(uBild, uv + vec2(ca,0.0)).r;
-      col.g = texture2D(uBild, uv).g;
-      col.b = texture2D(uBild, uv - vec2(ca,0.0)).b;
-      col += bloom(uv) * vec3(1.0,0.98,0.94) * 1.0;
-      float lum = dot(col, vec3(0.299,0.587,0.114));
-      col = mix(col, vec3(lum), 0.10*V);
-      if(uNass > 0.001) col = mix(col, col * vec3(0.55,1.06,1.02) + vec3(0.0,0.03,0.04), uNass*0.85);
-      if(uNah > 0.001){
-        float grau = dot(col, vec3(0.33));
-        col = mix(col, vec3(grau)*vec3(1.10,0.86,0.84), uNah*0.34);
-      }
-      /* Ab hier wird belichtet — Korn und Zeilen gehören auf das fertige Bild */
-      col = toneMapping(col);
-      col += 0.018*V;
-      col *= 1.0 - 0.07*V*(0.5 - 0.5*sin(uv.y*uPixel.y*3.14159));
-      col *= 1.0 - 0.010*V*weich(vec2(floor(uv.y*uPixel.y)*0.37, floor(uZeit*18.0)));
-      float lf = clamp(dot(col, vec3(0.299,0.587,0.114)), 0.0, 1.0);
-      /* Kein Korn, kein Rauschen: was hier stand, sah nach Fehler aus
-         und nicht nach Band. */
-      /* Luft wird knapp: der Rand zieht sich zu und pocht */
-      if(uLuft < 0.34){
-        float puls = 0.5 + 0.5*sin(uZeit*(7.0 + (0.34-uLuft)*22.0));
-        float k = (0.34 - uLuft)/0.34;
-        col = mix(col, vec3(0.26,0.02,0.02), k*k*0.45*puls);
-      }
-      float vig = dot(vUv-0.5, vUv-0.5);
-      col *= 1.0 - vig*(0.85 + 0.60*V + 1.5*(1.0-uLuft)*(1.0-uLuft));
-      /* Beim Zurückspulen reißt das Bild in Streifen, statt in Punkte zu
-         zerfallen: ein Laufwerk verliert die Spur, es rauscht nicht. */
-      if(uSpul > 0.001){
-        float sb = floor(uv.y*uPixel.y/3.0);
-        vec3 streif = vec3(0.05 + 0.45*step(0.62, weich(vec2(sb*0.21, uZeit*7.0))));
-        col = mix(col, streif, uSpul*0.55);
-      }
-      gl_FragColor = vec4(col, 1.0);
-      #include <colorspace_fragment>
-    }`,
-});
-postScene.add(new T.Mesh(new T.PlaneGeometry(2,2), postMat));
+/* Dieselbe Kamera, dasselbe Laufwerk: die ganze Kette steht in band.js.
+   Von hier kommt nur, was es nur hier gibt — das Wasser vor der Linse. */
+const KETTE = FTB.kette(T, renderer, { belichtung:1.7, gelb:0.75 });
+const UBILD = KETTE.U;
 
 /* ---------- Die Lampe am Camcorder ---------- */
 /* Sie sitzt nicht in der Mitte, sondern etwas rechts unter der Linse —
@@ -1685,7 +1578,9 @@ postScene.add(new T.Mesh(new T.PlaneGeometry(2,2), postMat));
 /* Eine Handlampe hat keinen Rand: eine helle Mitte, von dort fällt es ab,
    bis nichts mehr übrig ist. Reichweite 0 heißt unbegrenzt — den Abfall
    besorgt das Quadratgesetz, nicht ein abgeschnittener Kegel. */
-const LAMPE = new T.SpotLight(0xe6f0ff, 62, 0, 0.72, 0.85, 2);
+/* Es ist dieselbe Lampe wie oben im Flur: warm wie eine Glühwendel, der
+   Saum läuft über den ganzen Kegel und der Rand aus dem Bild. */
+const LAMPE = new T.SpotLight(0xfff1d6, 62, 0, 0.98, 1.0, 2);
 LAMPE.castShadow = Q.schatten;
 if(Q.schatten){
   LAMPE.shadow.mapSize.set(1024,1024);
@@ -1695,9 +1590,9 @@ if(Q.schatten){
 scene.add(LAMPE); scene.add(LAMPE.target);
 /* Jede Lampe streut auch zur Seite — ohne das steht man in einem
    schwarzen Loch mit einem Scheinwerfer in der Hand. */
-const NAHLICHT = new T.PointLight(0xdfeaf6, 1.6, 0, 2);
+const NAHLICHT = new T.PointLight(0xf2ead8, 4.2, 0, 2);
 scene.add(NAHLICHT);
-const LAMPENZUSTAND = { flacker: 1, naechster: 6 + Math.random()*12, dauer: 0 };
+const LAMPENZUSTAND = { blende: 1, flacker: 1, naechster: 6 + Math.random()*12, dauer: 0 };
 const _lampRicht = new T.Vector3(), _lampRechts = new T.Vector3(), _lampPos = new T.Vector3();
 function lampeSchritt(dt){
   LAMPENZUSTAND.naechster -= dt;
@@ -1724,10 +1619,20 @@ function lampeSchritt(dt){
   /* Unter Wasser trägt der Kegel kaum, dafür streut er blau: das Wasser
      schluckt das Licht viel schneller als die Luft. */
   LAMPE.distance = nass ? 11 : 0;
-  LAMPE.angle = nass ? 0.86 : 0.72;
-  LAMPE.color.setHex(nass ? 0xa8dcf0 : 0xeaf2ff);
-  LAMPE.intensity = (nass ? 34 : 62) * LAMPENZUSTAND.flacker;
-  NAHLICHT.intensity = (nass ? 1.1 : 1.6) * LAMPENZUSTAND.flacker;
+  LAMPE.angle = 0.98;
+  LAMPE.color.setHex(nass ? 0xa8dcf0 : 0xfff1d6);
+  /* Dicht vor einer Fläche nimmt sie sich zurück, wie oben im Flur: volle
+     Leistung auf eine Wand in einem Meter ergibt nur eine weiße Scheibe. */
+  let weit = 0.4;
+  const gemerkt = anMauer;
+  const flach = Math.max(0.3, Math.hypot(_lampRicht.x, _lampRicht.z));
+  while(weit < 5 && !wandTrifft(P.x + _lampRicht.x/flach*weit, P.z + _lampRicht.z/flach*weit,
+    P.auge-0.1, P.auge+0.1)) weit += 0.4;
+  anMauer = gemerkt;                 // hinsehen ist nicht dagegenlaufen
+  const blende = clamp((weit/5)*(weit/5), 0.12, 1);
+  LAMPENZUSTAND.blende += (blende - LAMPENZUSTAND.blende) * Math.min(1, dt*5);
+  LAMPE.intensity = (nass ? 34 : 62) * LAMPENZUSTAND.flacker * LAMPENZUSTAND.blende;
+  NAHLICHT.intensity = (nass ? 1.6 : 4.2) * LAMPENZUSTAND.flacker;
 }
 
 /* ======================= 7  Die Figur ======================= */
@@ -2410,7 +2315,7 @@ function monSchritt(dt){
 }
 
 /* ======================= 9  Ton ======================= */
-const SND = { an:true, ctx:null };
+const SND = { an:FTB.tonAn(), ctx:null };
 /* Die Impulsantwort ist gerechnet, keine Datei: Rauschen, das über gut
    zwei Sekunden abklingt, davor vier harte frühe Rückwürfe von den
    gegenüberliegenden Kacheln. Beide Kanäle bekommen eigenes Rauschen,
@@ -2598,7 +2503,7 @@ function herz(dt){
   }
 }
 function tonSchalten(an){
-  SND.an = an;
+  SND.an = an; FTB.merkeTon(an);
   if(SND.ctx) SND.master.gain.setTargetAtTime(an ? 0.9 : 0, SND.ctx.currentTime, 0.05);
   $('bTon').textContent = 'TON: ' + (an ? 'AN' : 'AUS');
 }
@@ -2701,7 +2606,6 @@ function schieberSchritt(dt){
         melde(n < 3
           ? 'SCHIEBER ' + ['I','II','III'][s.nr-1] + ' OFFEN · DAS WASSER STEIGT AUF ' + WASSER.ziel.toFixed(2) + ' m'
           : 'ALLE DREI OFFEN · DER PEGEL LÄUFT AUF ' + WASSER.ziel.toFixed(2) + ' m — SCHWIMM ZUR LUKE', 5.0);
-        $('schieberZahl').textContent = n + '/3';
       }
     }
     if(s.offen) s.rad.rotation.z += dt * 0.25;
@@ -2721,56 +2625,33 @@ function schieberSchritt(dt){
 let meldT = 0;
 function melde(txt, sek){
   const el = $('toast');
-  el.textContent = txt; el.classList.add('an'); meldT = sek || 2.5;
-}
-const PEGEL_MAX = 5.6;
-function hudBauen(){
-  const m = $('markeLuke');
-  m.style.bottom = (LUKEN_PEGEL/PEGEL_MAX*100) + '%';
-  const s = $('pegel');
-  for(const [h, txt] of [[1.6,'I'],[2.7,'II'],[3.8,'III']]){
-    const d = document.createElement('div');
-    d.className = 'marke';
-    d.style.bottom = (h/PEGEL_MAX*100) + '%';
-    d.innerHTML = '<span>' + txt + '</span>';
-    s.insertBefore(d, m);
-  }
-}
-function zeit(sek){
-  const h = (sek/3600)|0, m = ((sek/60)|0)%60, s = (sek|0)%60;
-  const zz = n => (n<10?'0':'')+n;
-  return zz(h)+':'+zz(m)+':'+zz(s);
+  el.textContent = txt; el.classList.add('on'); meldT = sek || 2.5;
 }
 let hudAcc = 0;
+const zeitJetzt = () => FTB.stand.zeit() + S.t;
 function hudSchritt(dt){
-  /* Ausdauer sitzt im Knopf: der Ring leert sich, und wenn nichts mehr
-     da ist, wird er matt. Ohne das läuft man plötzlich langsamer und
-     hält es für einen Fehler. */
-  bRun.style.setProperty('--kraft', P.kraft.toFixed(3));
   bRun.classList.toggle('leer', P.kraft < 0.25);
+  if(meldT > 0){ meldT -= dt; if(meldT <= 0) $('toast').classList.remove('on'); }
+  const z = S.phase === 'spiel' ? zielObjekt() : null;
+  bUse.classList.toggle('on', !!z);
+  if(z) bUse.textContent = z.art === 'luke' ? 'LUKE' : 'DREHEN';
+  bDive.classList.toggle('on', P.modus === 'schwimmen' || P.modus === 'tauchen');
   hudAcc += dt;
   if(hudAcc < 0.08) return;
   hudAcc = 0;
-  $('tc').textContent = zeit(S.t);
-  $('pegelText').textContent = WASSER.h.toFixed(2);
-  $('fuell').style.height = clamp(WASSER.h/PEGEL_MAX*100, 0, 100) + '%';
   const wg = wegweiser();
-  $('wegText').textContent = wg.text + ' · ' + Math.round(wg.d) + ' m';
-  $('wegPfeil').style.transform = 'rotate(' +
-    (P.gier - Math.atan2(-(wg.x-P.x), -(wg.z-P.z))).toFixed(3) + 'rad)';
-  const nass = kopfNass() || P.modus === 'tauchen';
-  const lu = $('luft');
-  lu.classList.toggle('an', nass || P.luft < GR.luft-0.2);
-  lu.classList.toggle('knapp', P.luft < GR.luft*0.34);
-  $('luftFuell').style.width = clamp(P.luft/GR.luft*100, 0, 100) + '%';
-  const z = zielObjekt();
-  const g = $('griff');
-  g.classList.toggle('an', !!z && S.phase === 'spiel');
-  if(z) g.textContent = z.art === 'luke' ? 'LUKE ÖFFNEN' : 'RAD DREHEN';
-  const nah = MON.wach && (P.modus==='schwimmen'||P.modus==='tauchen')
-    ? clamp((11 - MON.abstand)/9, 0, 1) : 0;
-  $('gefahr').classList.toggle('an', nah > 0.25);
-  if(meldT > 0){ meldT -= dt; if(meldT <= 0) $('toast').classList.remove('an'); }
+  const schwimmt = P.modus === 'schwimmen' || P.modus === 'tauchen';
+  const nah = MON.wach && schwimmt ? clamp((11 - MON.abstand)/9, 0, 1) : 0;
+  const luft = P.luft/GR.luft;
+  KETTE.anzeige({
+    zeit:zeitJetzt(), nv:NACHT.an, akku:NACHT.akku,
+    puste:P.kraft, ausgepustet:P.kraft < 0.06,
+    balken: kopfNass() || P.modus === 'tauchen' || luft < 0.99
+      ? [['LUFT', luft, luft < 0.34]] : [['SIGNAL', nah]],
+    zeilen:['SCHIEBER ' + offenZahl() + '/3', 'PEGEL ' + WASSER.h.toFixed(2) + ' m'],
+    pfeil: P.gier - Math.atan2(-(wg.x-P.x), -(wg.z-P.z)),
+    pfeilText: wg.text + ' ' + Math.round(wg.d) + ' m',
+  });
 }
 
 /* ======================= 12  Steuerung ======================= */
@@ -2851,6 +2732,7 @@ function tippKnopf(el, fn){
 }
 tippKnopf(bUse,  () => { if(S.phase === 'spiel') benutzen(); });
 tippKnopf(bMenu, () => pause());
+tippKnopf($('bNv'), () => { if(S.phase === 'spiel') NACHT.schalte(!NACHT.an); });
 
 function allesLos(){
   for(const k in KEY) KEY[k] = false;
@@ -2865,6 +2747,7 @@ addEventListener('keydown', e => {
   KEY[e.code] = true;
   if(e.key.toLowerCase() === 'e' && S.phase === 'spiel') benutzen();
   if(e.key.toLowerCase() === 'm') tonSchalten(!SND.an);
+  if(e.key.toLowerCase() === 'f' && S.phase === 'spiel') NACHT.schalte(!NACHT.an);
   if(e.code === 'Escape' && S.phase === 'spiel') pause();
   if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
 });
@@ -2883,15 +2766,12 @@ addEventListener('mousemove', e => {
 });
 
 /* ======================= 13  Ablauf ======================= */
-const S = { phase:'menu', t:0, spulT:0, tode:0, endT:0 };
-const scTitle = $('scTitle'), scDiff = $('scDiff'), scBrief = $('scBrief'),
-      scPause = $('scPause'), scEnd = $('scEnd');
-const MENUES = [scTitle, scDiff, scBrief, scPause, scEnd];
-function zeige(el){
-  for(const m of MENUES) m.classList.add('hidden');
-  if(el) el.classList.remove('hidden');
-  $('hud').classList.toggle('an', !el);
-  $('steuer').classList.toggle('an', !el && IS_TOUCH);
+const S = { phase:'laden', t:0, spulT:0, tode:0, endT:0 };
+const NACHT = FTB.nachtsicht(T, scene, KETTE, melde);
+const scPause = $('scPause'), elHud = $('hud');
+function spielen(an){
+  scPause.classList.toggle('hidden', an);
+  elHud.classList.toggle('hidden', !an);
 }
 function neuStart(){
   P.x = PLAN.start.x; P.z = PLAN.start.z; P.y = DECK; P.vy = 0;
@@ -2909,22 +2789,22 @@ function neuStart(){
   MON.taub = 0; MON.zustand = 'treibt';
   P.auge = DECK + AUGEN; mauerT = 0;
   S.t = 0; S.tode = 0; S.spulT = 0;
-  $('schieberZahl').textContent = '0/3';
-  melde('FOLGE DEM PFEIL ZU SCHIEBER I. BLEIB AUS DEN BECKEN — DA IST ETWAS DRIN.', 5.5);
+  melde('DREH DIE DREI SCHIEBER AUF\nBLEIB AUS DEN BECKEN', 6.5);
 }
 function spielStart(){
-  tonStart();
-  if(SND.ctx && SND.ctx.state === 'suspended') SND.ctx.resume();
+  tonStart(); tonWecken();
   neuStart();
   S.phase = 'spiel';
-  zeige(null);
+  spielen(true);
 }
 function pause(){
   if(S.phase !== 'spiel') return;
-  S.phase = 'pause'; allesLos(); zeige(scPause);
+  S.phase = 'pause'; allesLos(); spielen(false);
+  $('pauseStats').innerHTML = 'SCHIEBER ' + offenZahl() + '/3<br>AKKU ' + Math.round(NACHT.akku) +
+    '%<br>ZEIT ' + FTB.uhr(zeitJetzt()) + '<br>ZURÜCKGESPULT ' + S.tode + ' ×';
   if(document.pointerLockElement) document.exitPointerLock();
 }
-function weiter(){ if(S.phase === 'pause'){ S.phase = 'spiel'; zeige(null); tonWecken(); } }
+function weiter(){ if(S.phase === 'pause'){ S.phase = 'spiel'; spielen(true); tonWecken(); } }
 /* Wer die App wechselt, soll nicht tot zurückkommen: das Band hält an.
    Android hängt dabei den Tonzweig ab und weckt ihn nicht von selbst. */
 function tonWecken(){
@@ -2991,23 +2871,12 @@ function monFern(ruhe){
 function wiederAufsetzen(){
   zumHalt();
   monFern(14);
-  S.phase = 'spiel'; zeige(null);
-}
-function endBild(titel, text){
-  $('endTitle').textContent = titel;
-  $('endText').textContent = text;
-  $('endStats').innerHTML =
-    'SCHIEBER ' + offenZahl() + '/3 &nbsp;·&nbsp; ZEIT ' + zeit(S.t) +
-    '<br>BAND ZURÜCKGESPULT: ' + S.tode + ' ×';
-  zeige(scEnd);
-  if(document.pointerLockElement) document.exitPointerLock();
+  S.phase = 'spiel'; spielen(true);
 }
 function gewonnen(){
   if(S.phase !== 'spiel') return;
   S.phase = 'gewonnen'; S.endT = 0;
-  localStorage.setItem('ft_ebene2', '1');     // Band 3 ist jetzt gelesen
-  const weiter = $('bWeiterWiese');
-  if(weiter) weiter.style.display = '';
+  allesLos();
   LUKE.offen = true;
   piep(520, 0.3, 0.1); setTimeout(()=>piep(780,0.5,0.09), 220);
   knall(1.8, 900, 0.3);
@@ -3073,7 +2942,7 @@ function zeichnen(){
     m.uniforms.uWasser.value = h;
     m.uniforms.uKamera.value.copy(camera.position);
     m.uniforms.uBlick.value.copy(_blick);
-    m.uniforms.uLampe.value = S.phase === 'menu' ? 0.6 : LAMPENZUSTAND.flacker;
+    m.uniforms.uLampe.value = LAMPENZUSTAND.flacker;
     m.uniforms.uKegel.value = LAMPE.angle;
   }
   kellerNetz.visible = false;
@@ -3083,23 +2952,26 @@ function zeichnen(){
   renderer.setClearColor(nass ? 0x0b383e : 0x172a2e, 1);
 
   let sp = false;
-  if(spiegelRT && !nass && S.phase !== 'menu' && !(window.PR && PR._spiegelAus)) sp = spiegelZeichnen();
+  if(spiegelRT && !nass && !(window.PR && PR._spiegelAus)) sp = spiegelZeichnen();
   wasserMat.uniforms.uSpiegelAn.value = sp ? 1 : 0;
   wasserMat.uniforms.uSpiegelM.value.copy(spiegelM);
 
-  postMat.uniforms.uZeit.value = ZEIT.t;
-  postMat.uniforms.uNass.value = lerp(postMat.uniforms.uNass.value, nass ? 1 : 0, 0.25);
-  postMat.uniforms.uLuft.value = clamp(P.luft/GR.luft, 0, 1);
-  postMat.uniforms.uSpul.value = S.phase === 'spult' ? clamp(S.spulT/1.9, 0, 1) : 0;
-  postMat.uniforms.uNah.value = lerp(postMat.uniforms.uNah.value,
-    MON.wach && (P.modus==='schwimmen'||P.modus==='tauchen')
-      ? clamp((11-MON.abstand)/9, 0, 1) : 0, 0.12);
+  const weich = (u, ziel, k) => { u.value += (ziel - u.value)*k; };
+  UBILD.uTime.value = ZEIT.t;
+  weich(UBILD.uNass, nass ? 1 : 0, 0.25);
+  UBILD.uLuftNot.value = clamp((0.34 - P.luft/GR.luft)/0.34, 0, 1);
+  const nah = S.phase === 'spiel' && MON.wach && (P.modus==='schwimmen'||P.modus==='tauchen')
+    ? clamp((11-MON.abstand)/9, 0, 1) : 0;
+  weich(UBILD.uRed, nah*0.20, 0.12);
+  /* Zurückspulen, Ankunft und Abschied reißen auf dieselbe Weise. */
+  const spul = S.phase === 'spult' ? clamp(S.spulT/1.9, 0, 1) : 0;
+  const raus = S.phase === 'gewonnen' ? clamp((S.endT-1.2)*1.4, 0, 1) : 0;
+  const rein = S.phase === 'spiel' ? clamp(1.0 - S.t*1.3, 0, 1) : 0;
+  UBILD.uStatic.value = Math.max(spul*0.62, raus, rein);
+  UBILD.uGlitch.value = 0.06 + nah*0.35 + spul*0.8 + raus*0.9 + rein*0.7;
+  UBILD.uFade.value = S.phase === 'laden' ? 0 : 1 - clamp((S.endT-2.0)*1.8, 0, 1);
 
-  renderer.setRenderTarget(bildRT);
-  renderer.clear();
-  renderer.render(scene, camera);
-  renderer.setRenderTarget(null);
-  renderer.render(postScene, postCam);
+  KETTE.zeichne(scene, camera);
 }
 
 function groesse(){
@@ -3107,10 +2979,7 @@ function groesse(){
   renderer.setPixelRatio(1);
   renderer.setSize(w, h, false);
   camera.aspect = w/h; camera.updateProjectionMatrix();
-  const rw = Math.max(320, Math.round(w * Q.sicht)), rh = Math.max(200, Math.round(h * Q.sicht));
-  bildRT.setSize(rw, rh);
-  postMat.uniforms.uPixel.value.set(rw, rh);
-  postMat.uniforms.uAus.value.set(w, h);   // Korn gehört auf den Schirm
+  KETTE.groesse(w, h, Q.sicht);
   if(spiegelRT) spiegelRT.setSize(Math.round(w*Q.spiegel), Math.round(h*Q.spiegel));
 }
 addEventListener('resize', groesse);
@@ -3135,10 +3004,10 @@ function schritt(dt){
       SND.dumpf.frequency.setTargetAtTime(kopfNass() ? 420 : 20000, SND.ctx.currentTime, 0.12);
       SND.plaetscher.gain.setTargetAtTime(WASSER.steigt ? 0.09 : 0.03, SND.ctx.currentTime, 0.6);
     }
+    NACHT.schritt(dt, camera);
     hudSchritt(dt);
   } else if(S.phase === 'spult'){
     S.spulT -= dt;
-    postMat.uniforms.uNah.value *= 0.9;
     if(S.spulT <= 0) wiederAufsetzen();
   } else if(S.phase === 'gewonnen'){
     S.endT += dt;
@@ -3146,10 +3015,11 @@ function schritt(dt){
     P.nick = lerp(P.nick, 0.1, dt*2);
     camera.rotation.set(P.nick, P.gier, 0, 'YXZ');
     if(S.endT > 2.6){
-      endBild('BAND ENDET', 'Die Luke gibt nach. Dahinter ist Treppenhaus, trocken, ' +
-        'und ganz oben ein Streifen Tageslicht. Was hinter dir im Wasser bleibt, ' +
-        'sieht dir nach.');
       S.phase = 'ende';
+      elHud.classList.add('hidden');
+      FTB.weiterNach(2, '../wiese/index.html',
+        'Die Luke gibt nach.\nEin Treppenhaus, trocken, nach oben.\nGanz am Ende ein Streifen Tageslicht.',
+        zeitJetzt(), NACHT.akku);
     }
   }
 }
@@ -3157,67 +3027,21 @@ function bild(){
   requestAnimationFrame(bild);
   const dt = Math.min(0.05, uhr.getDelta());
   schritt(dt);
-  if(S.phase !== 'pause' && S.phase !== 'menu') zeichnen();
-  else if(S.phase === 'menu') zeichnen();
+  if(S.phase !== 'pause') zeichnen();
 }
 
-/* ======================= 16  Menü ======================= */
-hudBauen();
-zeige(scTitle);
+/* ======================= 16  Knöpfe im Pausenbild ======================= */
 camera.position.set(4.6, 3.6, 4.6);
 camera.rotation.set(-0.16, -2.35, 0, 'YXZ');
-
-document.querySelectorAll('.chip[data-diff]').forEach(el => {
-  el.classList.toggle('sel', el.dataset.diff === gKey);
-  el.addEventListener('click', () => {
-    document.querySelectorAll('.chip[data-diff]').forEach(o => o.classList.remove('sel'));
-    el.classList.add('sel');
-    gKey = el.dataset.diff; GR = GRADE[gKey];
-    localStorage.setItem('pr_diff', gKey);
-    $('diffText').textContent = ({
-      ruhig:  'Ruhig — die Luft reicht 34 Sekunden, es sucht dich gemächlich und hört schlecht.',
-      normal: 'Normal — die Luft reicht 24 Sekunden, es sucht dich in ruhigem Tempo.',
-      tief:   'Tief — 18 Sekunden Luft, es ist schneller als du und hört jeden Zug.',
-    })[gKey];
-  });
-});
-document.querySelectorAll('.chip[data-q]').forEach(el => {
-  el.classList.toggle('sel', el.dataset.q === qKey);
-  el.addEventListener('click', () => {
-    localStorage.setItem('pr_q', el.dataset.q);
-    location.reload();
-  });
-});
-$('bStart').addEventListener('click', () => { tonStart(); zeige(scDiff); });
-$('bZurueck').addEventListener('click', () => zeige(scTitle));
-$('bPlay').addEventListener('click', () => zeige(scBrief));
-scBrief.addEventListener('click', spielStart);
-$('bWeiter').addEventListener('click', weiter);
+$('bResume').addEventListener('click', weiter);
 $('bHalt').addEventListener('click', () => { if(S.phase !== 'pause') return;
-  zumHalt(); monFern(8); S.phase = 'spiel'; zeige(null); tonWecken(); });
+  zumHalt(); monFern(8); S.phase = 'spiel'; spielen(true); tonWecken(); });
+$('bTon').textContent = 'TON: ' + (SND.an ? 'AN' : 'AUS');
 $('bTon').addEventListener('click', () => tonSchalten(!SND.an));
-$('bNeu').addEventListener('click', () => { neuStart(); S.phase = 'spiel'; zeige(null); });
-$('bNochmal').addEventListener('click', () => { neuStart(); S.phase = 'spiel'; zeige(null); });
-$('bWeiterWiese').addEventListener('click', () => location.href = '../wiese/index.html');
-for(const id of ['bRaus','bRaus2'])
-  $(id).addEventListener('click', () => location.href = '../index.html');
-
-/* Ladeanzeige: hier wird nichts nachgeladen, aber der Bau der Netze und
-   Texturen dauert einen Moment — den zeigen wir ehrlich an. */
-{
-  const f = $('ladefuell'), b = $('bStart');
-  let p = 0;
-  const tick = setInterval(() => {
-    p = Math.min(100, p + 14 + Math.random()*18);
-    f.style.width = p + '%';
-    if(p >= 100){
-      clearInterval(tick);
-      b.disabled = false;
-      b.textContent = '▶ BAND ABSPIELEN';
-    }
-  }, 90);
-  if(IS_TOUCH) $('titelHint').textContent = 'LINKS LAUFEN · RECHTS UMSEHEN · KNÖPFE RECHTS UNTEN';
-}
+$('bNeu').addEventListener('click', () => { neuStart(); S.phase = 'spiel'; spielen(true); tonWecken(); });
+$('bQuit').addEventListener('click', () => location.href = '../index.html');
+FTB.empfindlichkeit(v => { EMPF = v; });
+FTB.ersteBeruehrung(tonWecken);
 
 /* Prüfhaken: damit sich der Ablauf ohne Hände nachmessen lässt. */
 window.PR = {
@@ -3232,7 +3056,7 @@ window.PR = {
   monWeg(){ MON.x = MON_START.x; MON.z = MON_START.z; MON.jagt = 0; MON.weissX=MON_START.x; MON.weissZ=MON_START.z; },
   boden:(x,z)=>bodenBei(x,z), decke:(x,z)=>deckeBei(x,z),
   spiegelAus(an){ PR._spiegelAus = !an; },
-  zeigeSpiegel(an){ postMat.uniforms.uBild.value = an && spiegelRT ? spiegelRT.texture : bildRT.texture; },
+  zeigeSpiegel(an){ UBILD.uRoh.value = an && spiegelRT ? spiegelRT.texture : KETTE.roh.texture; },
   darf:(x,z,m)=>darfHin(x,z,m,P.y),
   darfGehen:(x,z,fuss)=>darfHin(x,z,'gehen',fuss),
   darfTauch(x,z,y){ const alt=P.tauchY; P.tauchY=y; const r=darfHin(x,z,'tauchen',P.y); P.tauchY=alt; return r; },
@@ -3250,26 +3074,8 @@ window.PR = {
   monFelder(){ navBau(); let n = 0; for(const v of navFrei) n += v; return n; },
   monTempo(){ return GR.jagd; },
   P, WASSER, MON, S, SCHIEBER, RAEUME, FLICKEN, WAENDE, SPERREN, IN,
-  welt, T, SND, PLAN,
+  welt, T, SND, PLAN, NACHT, KETTE,
 };
 bild();
-
-/* ---------- Empfindlichkeit des Umsehens ----------
-   Ein Regler im Pausenbild, über alle Bänder hinweg gemerkt. */
-{
-  const regler = document.getElementById('empfRegler');
-  const wert   = document.getElementById('empfWert');
-  if(regler){
-    const zeigen = () => { if(wert) wert.textContent = EMPF.toFixed(1).replace('.', ',') + '×'; };
-    regler.value = Math.round(EMPF * 100);
-    zeigen();
-    regler.addEventListener('input', () => {
-      EMPF = clamp(regler.value / 100, 0.3, 2.5);
-      localStorage.setItem('ft_empf', String(EMPF));
-      zeigen();
-    });
-    // Der Regler liegt im Pausenbild; ein Wisch darauf darf nicht umsehen
-    for(const art of ['pointerdown','pointermove','pointerup'])
-      regler.addEventListener(art, e => e.stopPropagation());
-  }
-}
+/* Keine Titelseite, kein Knopf: man kommt an und ist da. */
+FTB.bereit(spielStart, () => true);

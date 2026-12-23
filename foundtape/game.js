@@ -95,9 +95,9 @@ const CFG = {
   exposure:   0.55,
   lightPower: 26,
   fog:        0.055,
-  vhs:        0.42,
+  vhs:        FTBand.VHS,
   yellow:     PARAMS.has('yellow') ? +PARAMS.get('yellow') : 1.0,   // Gelbstich, 0 = aus, 1 = voll
-  lens:       0.95   // Kruemmung der Linse; Fischauge, nicht Lupe
+  lens:       FTBand.LINSE   // Kruemmung der Linse; Fischauge, nicht Lupe
 };
 
 let quality = QUALITY[localStorage.getItem('ft_q') || 'mid'] || QUALITY.mid;
@@ -216,7 +216,7 @@ scene.background = new THREE.Color(FOGCOL);
    Rand; waere das Sichtfeld dabei so eng wie vorher, saehe man nach der
    Kruemmung deutlich weniger als zuvor. Also faengt die Kamera weiter
    an, und was das Fischauge am Rand wegnimmt, war vorher gar nicht da. */
-const SICHT = 86;
+const SICHT = FTBand.SICHT;
 const camera = new THREE.PerspectiveCamera(SICHT, 16/9, 0.06, 200);
 camera.rotation.order = 'YXZ';
 
@@ -4490,272 +4490,7 @@ const U = {
 const bandMat = new THREE.ShaderMaterial({
   uniforms:U,
   vertexShader:'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
-  fragmentShader:[
-    'uniform sampler2D tDiffuse;',
-    'uniform float uTime,uGlitch,uRed,uNv,uVhs,uLens,uYellow;',
-    'uniform vec2 uRes, uAus;',
-    'varying vec2 vUv;',
-    'float rand(vec2 c){ return fract(sin(dot(c,vec2(12.9898,78.233)))*43758.5453); }',
-    // Weiches Rauschen: zwischen den Stützstellen wird überblendet. Hartes
-    // Punktrauschen sieht aus wie ein Fehler im Bildspeicher, nicht wie Korn.
-    'float weich(vec2 p){',
-    '  vec2 i = floor(p), f = fract(p);',
-    '  f = f*f*(3.0-2.0*f);',
-    '  float a = rand(i), b = rand(i+vec2(1.0,0.0));',
-    '  float c2 = rand(i+vec2(0.0,1.0)), d = rand(i+vec2(1.0,1.0));',
-    '  return mix(mix(a,b,f.x), mix(c2,d,f.x), f.y);',
-    '}',
-/* ---------- Verdeckung ----------
-   Nur auf der obersten Stufe. Für jeden Bildpunkt wird die Tiefe der
-   Nachbarschaft abgefragt: liegt ringsum etwas näher an der Linse als
-   der Punkt selbst, dann steht er in einer Ecke, einer Fuge oder unter
-   einem Möbelstück, und dorthin kommt weniger Licht. Die Richtungen
-   werden pro Bildpunkt verdreht, damit kein Muster entsteht. Der Radius
-   schrumpft mit der Entfernung, sonst wandert der Schatten mit der
-   Kamera.
-   Das ist nicht gratis — deshalb steht es dort, wo es hingehört. */
-    /* Nur wenn die Stufe sie will, steht sie überhaupt im Quelltext.
-       Eine Abfrage auf eine Uniform hätte genügt, um die Tiefenabfragen
-       zu überspringen — aber der übersetzte Shader wäre trotzdem der
-       große, und unter einem weichen Rasterer kostet allein das messbar
-       Zeit. Was nicht gebraucht wird, wird nicht übersetzt. */
-    ...(quality.verdeck ? [
-      'uniform sampler2D tTiefe;',
-      'uniform float uNah; uniform float uFern; uniform float uVerdeck;',
-      'float tiefeBei(vec2 p){',
-      '  float z = texture2D(tTiefe, clamp(p,0.001,0.999)).x;',
-      '  return (2.0*uNah*uFern) / (uFern + uNah - (z*2.0-1.0)*(uFern-uNah));',
-      '}',
-      'float verdeckung(vec2 p){',
-      '  if(uVerdeck < 0.5) return 0.0;',
-      '  float d0 = tiefeBei(p);',
-      '  if(d0 > 42.0) return 0.0;',
-      /* Erst die Neigung der Fläche bestimmen, und zwar aus der Tiefe
-         selbst: wie viel ändert sie sich von einem Bildpunkt zum
-         nächsten? Ohne das verdunkelt sich jede schräg stehende Fläche
-         selbst — Boden, Decke, jede Wand, die nicht genau frontal steht.
-         Genau das war im ersten Versuch zu sehen: nicht Ecken wurden
-         dunkler, sondern das halbe Bild. An einer Kante ist eine der
-         beiden Seiten ein Sprung, deshalb zählt die flachere. */
-      '  vec2 pk = 1.0/uRes;',
-      '  float ax = tiefeBei(p + vec2(pk.x,0.0)) - d0, bx = d0 - tiefeBei(p - vec2(pk.x,0.0));',
-      '  float ay = tiefeBei(p + vec2(0.0,pk.y)) - d0, by = d0 - tiefeBei(p - vec2(0.0,pk.y));',
-      '  float gx = abs(ax) < abs(bx) ? ax : bx;',
-      '  float gy = abs(ay) < abs(by) ? ay : by;',
-      '  float dreh = rand(p*vec2(443.0,751.0))*6.2832;',
-      '  float c = cos(dreh), s2 = sin(dreh);',
-      '  mat2 M = mat2(c, -s2, s2, c);',
-      /* Der Radius in Bildpunkten nimmt mit der Entfernung ab: ein halber
-         Meter ist nah am Auge viel Bildfläche und weit weg fast keine. */
-      '  float r = clamp(0.40/d0, 0.004, 0.055);',
-      '  float summe = 0.0;',
-      /* Zwoelf Richtungen in drei Ringen statt sechs in zweien. Mit
-         wenigen Abtastungen muss man das Ergebnis hochziehen, damit man
-         ueberhaupt etwas sieht, und was hochgezogen ist, flackert; mit
-         sechsunddreissig steht es ruhig und braucht kein Hochziehen. */
-      '  for(int i=0;i<12;i++){',
-      '    float a = float(i)*0.5236;',
-      '    vec2 ri = M * vec2(cos(a), sin(a));',
-      '    for(int k=0;k<3;k++){',
-      '      float f = 0.33 + float(k)*0.335;',
-      '      vec2 o = ri * r * f * vec2(1.0, uRes.x/uRes.y);',
-      '      float d = tiefeBei(p + o);',
-      /* Wo läge die Fläche an dieser Stelle, wenn sie eben weiterliefe?
-         Nur was davor liegt, verdeckt wirklich. */
-      '      float eben = d0 + gx*o.x*uRes.x + gy*o.y*uRes.y;',
-      '      float diff = eben - d;',
-      /* Nur Nachbarn, die wirklich davor liegen, und nur bis zu einem
-         halben Meter — sonst verdunkelt eine ferne Wand den Vordergrund. */
-      '      summe += step(0.015, diff) * (1.0 - smoothstep(0.0, 0.80, diff));',
-      '    }',
-      '  }',
-      '  return pow(clamp(summe/36.0, 0.0, 1.0), 0.65);',
-      '}',
-    ] : ['float verdeckung(vec2 p){ return 0.0; }']),
-    /* Nur auf der obersten Stufe, und nur dort steht es ueberhaupt im
-       uebersetzten Shader. */
-    ...(quality.volum ? [
-      'uniform sampler2D tSchatten;',
-      'uniform mat4 uSchattenM, uInvVP;',
-      'uniform vec3 uCamPos, uCamVor, uLampePos, uLampeDir, uLampeFarbe;',
-      'uniform float uCosIn, uCosAus, uDichte;',
-      /* Die Schattenkarte von three.js traegt ihre Tiefe nicht als Zahl,
-         sondern auf vier Kanaele verteilt — anders bekaeme man aus acht
-         Bit keine brauchbare Genauigkeit. Hier wird sie wieder
-         zusammengesetzt, mit denselben Faktoren, die sie zerlegt haben. */
-      'const vec4 AUSP = (255.0/256.0) / vec4(256.0*256.0*256.0, 256.0*256.0, 256.0, 1.0);',
-      'float schattenTiefe(vec2 p){ return dot(texture2D(tSchatten, p), AUSP); }',
-      /* Wie hell leuchtet die Luft an dieser Stelle? Nur, wenn sie im
-         Kegel steht UND die Lampe sie von dort aus auch wirklich sieht. */
-      'float imKegel(vec3 p){',
-      '  vec3 zu = uLampePos - p;',
-      '  float d2 = max(dot(zu, zu), 0.55);',
-      '  vec3 l = zu * inversesqrt(d2);',
-      '  float kegel = smoothstep(uCosAus, uCosIn, dot(-l, uLampeDir));',
-      '  if(kegel <= 0.0) return 0.0;',
-      '  vec4 sc = uSchattenM * vec4(p, 1.0);',
-      '  sc.xyz /= sc.w;',
-      '  if(sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0) return 0.0;',
-      '  float frei = step(sc.z - 0.0022, schattenTiefe(sc.xy));',
-      '  return kegel * frei / d2;',
-      '}',
-      /* Staub streut nach vorn: schaut man in die Lampe hinein, steht
-         der Kegel hell, schaut man quer, ist er kaum zu sehen. Das ist
-         die Phasenfunktion — ohne sie leuchtet die Luft von jeder Seite
-         gleich, und das sieht nach Nebelmaschine aus, nicht nach Staub
-         in einem Lichtstrahl. */
-      'float streuung(float cosT){',
-      '  const float g = 0.55;',
-      '  float d = 1.0 + g*g - 2.0*g*cosT;',
-      '  float hg = (1.0 - g*g) / (12.566 * d * sqrt(max(d, 1e-4)));',
-      /* Reine Vorwaertsstreuung reicht nicht. Wer die Lampe selbst
-         haelt, schaut ihr nach, nicht in sie hinein — und bekommt
-         damit genau die Richtung, in der eine reine Phasenfunktion am
-         wenigsten hergibt. Das ist auch so: den eigenen Kegel sieht man
-         schwaecher als einen, der einem entgegenkommt. Aber man sieht
-         ihn, und zwar durch das Licht, das im Staub mehrfach gestreut
-         hat. Mehrfach gestreutes Licht hat seine Richtung vergessen,
-         es kommt aus allen Richtungen gleich — und dieser Anteil ist in
-         einer staubigen Luft der groessere. */
-      '  return hg*0.42 + 0.0796*0.58;',
-      '}',
-      'vec3 luft(vec2 p, float tiefe){',
-      '  if(uDichte <= 0.0001) return vec3(0.0);',
-      /* Vom Bildpunkt zurueck in den Raum: die Ecke des Sichtkoerpers
-         ganz hinten gibt die Richtung des Strahls. */
-      '  vec4 h = uInvVP * vec4(p*2.0-1.0, 1.0, 1.0);',
-      '  vec3 strahl = normalize(h.xyz/h.w - uCamPos);',
-      /* Die Tiefentextur misst entlang der Sichtachse, der Strahl laeuft
-         schraeg dazu — also umrechnen, sonst endet der Marsch am Rand
-         des Bildes zu frueh. */
-      '  float weit = min(tiefe / max(dot(strahl, uCamVor), 0.30), 13.0);',
-      /* Die Lampe sitzt eine Handbreit neben der Linse, die Kamera steht
-         also selbst in ihrem Kegel. Die ersten Zentimeter Luft vor dem
-         Glas liegen deshalb fast in der Lampe drin, und weil die
-         Helligkeit mit dem Quadrat des Abstands faellt, haengen sie dem
-         ganzen Bild einen gleichmaessigen Schleier vor — kein Kegel,
-         sondern Milchglas. Ein halber Meter Abstand ist ohnehin das,
-         was die Schattenkarte der Lampe nach vorn hin kann. */
-      '  float t0 = 0.50;',
-      '  if(weit <= t0) return vec3(0.0);',
-      '  const int N = ' + quality.volum + ';',
-      '  float dt = (weit - t0) / float(N);',
-      /* Ein fester Start setzt N gleichmaessige Ringe in die Luft. Mit
-         einem Versatz, der pro Bildpunkt wuerfelt, werden daraus
-         Koerner, und Koerner sieht man nicht. */
-      '  float ver = rand(p*vec2(311.0, 577.0) + fract(uTime)*7.0);',
-      '  float cosT = dot(strahl, -uLampeDir);',
-      '  float ph = streuung(cosT);',
-      '  float summe = 0.0;',
-      '  for(int i=0;i<' + quality.volum + ';i++){',
-      '    float t = t0 + (float(i) + ver) * dt;',
-      '    summe += imKegel(uCamPos + strahl*t);',
-      '  }',
-      '  return uLampeFarbe * (summe * dt * ph * uDichte);',
-      '}',
-    ] : ['vec3 luft(vec2 p, float tiefe){ return vec3(0.0); }']),
-/* Der Lichtschein um helle Stellen. Er stand bisher bei einer Schwelle
-   von 0,88 und einem Radius von acht Bildpunkten — damit bekam nur das
-   etwas, was schon fast weiß war, und auch das nur einen engen Saum.
-   Durch eine Linse geht Licht weiter: Eine Deckenleuchte hat einen Hof,
-   der mehrere ihrer eigenen Breiten misst und nach außen hin ganz weich
-   ausläuft. Deshalb drei Ringe statt zwei, der äußerste siebenmal so
-   weit, und eine Schwelle, die auch eine Röhre erfasst, die nicht
-   ausgebrannt ist. */
-    'vec3 hi(vec2 p){ return max(texture2D(tDiffuse, clamp(p,0.002,0.998)).rgb - 0.82, 0.0); }',
-    'vec3 bloom(vec2 p){',
-    '  vec2 r = vec2(0.007,0.010);',
-    '  vec3 s = (hi(p+vec2(r.x,0.))+hi(p-vec2(r.x,0.))+hi(p+vec2(0.,r.y))+hi(p-vec2(0.,r.y))',
-    '        + hi(p+r*0.7)+hi(p-r*0.7)+hi(p+vec2(r.x,-r.y)*0.7)+hi(p+vec2(-r.x,r.y)*0.7)) * 1.00;',
-    '  vec2 w = r*2.9;',
-    '  s += (hi(p+vec2(w.x,0.))+hi(p-vec2(w.x,0.))+hi(p+vec2(0.,w.y))+hi(p-vec2(0.,w.y))',
-    '     + hi(p+w*0.7)+hi(p-w*0.7)+hi(p+vec2(w.x,-w.y)*0.7)+hi(p+vec2(-w.x,w.y)*0.7)) * 0.62;',
-    '  vec2 x2 = r*7.4;',
-    '  s += (hi(p+vec2(x2.x,0.))+hi(p-vec2(x2.x,0.))+hi(p+vec2(0.,x2.y))+hi(p-vec2(0.,x2.y))',
-    '     + hi(p+x2*0.7)+hi(p-x2*0.7)) * 0.30;',
-    '  return s/16.4;',
-    '}',
-    'void main(){',
-    '  float V = uVhs;',
-    '  vec2 cc = vUv-0.5;',
-    '  float r2 = dot(cc,cc);',
-    /* Tonnenverzeichnung: aussen wird weiter aussen abgetastet, also
-       draengt sich dort mehr Bild zusammen und gerade Kanten biegen
-       sich zur Mitte. Der Nenner ist nur der Massstab — er haelt das
-       Bildfeld gleich gross, waehrend der Zaehler es kruemmt. */
-    '  vec2 uv = 0.5 + cc*(1.0 + uLens*r2)/(1.0 + uLens*0.42);',
-    '  uv = clamp(uv, 0.002, 0.998);',
-    /* Farbquerfehler der Linse: Rot und Blau werden um ein Haar
-       unterschiedlich stark vergroessert, also faellt der Saum nach
-       aussen hin auf und in der Bildmitte gar nicht. Vorher stand hier
-       ein fester Versatz nach rechts — der war ueberall gleich stark,
-       auch genau in der Mitte, und sah deshalb nach Druckfehler aus.
-       Je Farbe zwei Radien: ein echter Saum ist nicht nur verschoben,
-       sondern am Rand auch verwaschen, weil die Linse die Randfarben
-       gar nicht erst auf einen Punkt zieht. */
-    '  float caL = 0.0020 + uLens*0.010;',
-    '  vec2 e = uv - 0.5;',
-    '  vec3 col;',
-    '  col.r = 0.5*(texture2D(tDiffuse, clamp(0.5 + e*(1.0+caL),      0.002, 0.998)).r',
-    '            +  texture2D(tDiffuse, clamp(0.5 + e*(1.0+caL*0.55), 0.002, 0.998)).r);',
-    '  col.g = texture2D(tDiffuse, uv).g;',
-    '  col.b = 0.5*(texture2D(tDiffuse, clamp(0.5 + e*(1.0-caL),      0.002, 0.998)).b',
-    '            +  texture2D(tDiffuse, clamp(0.5 + e*(1.0-caL*0.55), 0.002, 0.998)).b);',
-    /* Was in der Ecke steht, bekommt weniger ab — und zwar zuerst in den
-       kühlen Anteilen, denn das Licht, das dort noch hinkommt, ist das
-       warme von der nächsten Fläche. */
-    ...(quality.verdeck ? [
-      '  float vd = verdeckung(uv);',
-      '  col *= mix(vec3(1.0), vec3(0.42, 0.36, 0.31), vd * 0.80);'] : []),
-    /* Die Luft kommt vor dem Lichtsaum: der Kegel ist hell, also soll
-       er selbst einen Hof bekommen, so wie alles Helle einen bekommt. */
-    ...(quality.volum ? ['  col += luft(uv, tiefeBei(uv));'] : []),
-    '  col += bloom(uv) * vec3(1.0,0.95,0.80) * 0.86;',
-    '  float lum = dot(col, vec3(0.299,0.587,0.114));',
-    '  col = mix(col, vec3(lum), 0.10*V);',
-    '  col *= mix(vec3(1.0), vec3(1.06,1.0,0.86), V);',
-    // Farbgebung nach dem Vorbild der Aufnahmen: beleuchtete Flächen warm und
-    // kräftig, die Tiefe dahinter schwarz, die Röhren bleiben weiß ausgebrannt.
-    '  if(uYellow > 0.001){',
-    '    float ly = dot(col, vec3(0.32,0.55,0.13));',
-    '    col = max(col - 0.030, 0.0);',                 // Schwarzpunkt: Ecken laufen zu
-    '    col = pow(col, vec3(1.16));',                  // Mitten runter, mehr Kontrast
-    // Vorher lief Blau auf 0.14 — damit wurde aus allem, was die Lampe trifft,
-    // eine einzige gelbe Fläche ohne Zeichnung. Jetzt bleibt genug Blau
-    // stehen, dass man die Tapete im Kegel noch sieht.
-    '    vec3 warm = vec3(ly*1.08, ly*0.99, ly*0.70);',
-    // Nur was die Lampe wirklich trifft, wird warm. Der Rest bleibt kalt und
-    // dunkel — sonst färbt sich auch das Nichts gelb.
-    '    float lit  = smoothstep(0.030, 0.22, ly);',
-    // Gerechnet wird in 8 Bit, alles über 1 ist längst abgeschnitten. Die Röhren
-    // erkennt man deshalb an ihrer Helligkeit, nicht an einem Wert über 1.
-    '    float blow = smoothstep(0.72, 0.95, ly);',     // Lampen bleiben weiß
-    '    col = mix(col, warm, uYellow * 0.52 * lit * (1.0 - blow));',
-    '    col *= 1.0 + 0.08*uYellow*lit*(1.0 - blow);',
-    // Schattenkühlung. Das Entscheidende an nächtlichem Licht ist nicht,
-    // dass es dunkel ist, sondern dass zwei Farben gegeneinander stehen:
-    // das warme Licht, das man mitbringt, und die kalte Umgebung, in die
-    // es fällt. Ohne diesen Gegensatz liest das Auge "abgedunkelt", mit
-    // ihm liest es "Nacht". Nur der Schattenbereich wird gekippt, das
-    // Licht selbst bleibt warm.
-    '    float kalt = 1.0 - smoothstep(0.015, 0.26, ly);',
-    '    col = mix(col, col * vec3(0.58, 0.86, 1.62), kalt * 0.78);',
-    // Ein Hauch Blau obendrauf, aber nur dort, wo überhaupt etwas steht:
-    // in echtem Schwarz bleibt es schwarz, sonst grauer Schleier.
-    '    col += vec3(0.004, 0.010, 0.023) * kalt * smoothstep(0.004, 0.07, ly);',
-    '  }',
-    // Nachtsicht: alles ins Grüne, dunkle Bereiche hochgezogen
-    '  if(uNv > 0.001){',
-    '    float en = 1.0 - exp(-lum*3.6);',
-    '    float g = pow(en, 0.85) * 1.04 + 0.02;',
-    '    g += (weich(vUv*uAus*0.12 + fract(uTime)*37.1)-0.5)*0.10;',
-    '    vec3 nv = vec3(g*0.20, g*1.06, g*0.34);',
-    '    col = mix(col, nv, uNv);',
-    '  }',
-    '  col = mix(col, vec3(0.9,0.15,0.1)*lum*1.6, uRed);',
-    '  gl_FragColor = vec4(max(col, 0.0), 1.0);',
-    '}'
-  ].join('\n')
+  fragmentShader: FTBand.aufnahme(quality)
 });
 bandScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2), bandMat));
 
@@ -4765,179 +4500,7 @@ bandScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2), bandMat));
 const postMat = new THREE.ShaderMaterial({
   uniforms:U,
   vertexShader:'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
-  fragmentShader:[
-    'uniform sampler2D tBand, tHud;',
-    'uniform float uTime,uGlitch,uStatic,uFade,uNv,uVhs;',
-    'uniform float uZeil, uCs, uLs, uKorn;',
-    'uniform vec2 uRes, uAus;',
-    'varying vec2 vUv;',
-    'float rand(vec2 c){ return fract(sin(dot(c,vec2(12.9898,78.233)))*43758.5453); }',
-    'float weich(vec2 p){',
-    '  vec2 i = floor(p), f = fract(p);',
-    '  f = f*f*(3.0-2.0*f);',
-    '  float a = rand(i), b = rand(i+vec2(1.0,0.0));',
-    '  float c2 = rand(i+vec2(0.0,1.0)), d = rand(i+vec2(1.0,1.0));',
-    '  return mix(mix(a,b,f.x), mix(c2,d,f.x), f.y);',
-    '}',
-    'vec3 band(vec2 p){ return texture2D(tBand, clamp(p, 0.0015, 0.9985)).rgb; }',
-    'float luma(vec3 c){ return dot(c, vec3(0.299,0.587,0.114)); }',
-    'void main(){',
-    '  float V = uVhs;',
-    /* Fuenfundzwanzig Bilder in der Sekunde. Das Zittern des Laufwerks
-       steht innerhalb eines Bildes still und springt dazwischen — wer
-       es stattdessen stetig laufen laesst, bekommt Wabern statt eines
-       Bandes. */
-    '  float bild  = floor(uTime*25.0);',
-    '  float zeile = floor(vUv.y*uZeil);',
-    /* ---- Zeitbasisfehler ----
-       Jede Zeile wird einzeln vom Band gelesen, und das Band laeuft nie
-       ganz gleichmaessig. Zwei Rauschquellen uebereinander, damit kein
-       erkennbarer Takt entsteht, dazu zwei langsame Wellen, die ueber
-       das ganze Bild wandern: das eine ist der Antrieb, das andere der
-       gedehnte Kunststoff. */
-    /* Der Antrieb aendert seine Geschwindigkeit nicht innerhalb von
-       vierundsechzig Mikrosekunden — benachbarte Zeilen wandern also
-       gemeinsam. Deshalb traegt den Hauptanteil ein weiches Rauschen mit
-       einer Stuetzstelle alle drei Zeilen; nur der kleine Rest ist von
-       Zeile zu Zeile unabhaengig, und das ist das Rauschen der
-       Zeilensynchronisation selbst. Mit lauter unabhaengigen Zeilen
-       bekommt jede senkrechte Kante einen Saegezahn, und ein Saegezahn
-       ist kein Band. */
-    '  float j1 = weich(vec2(zeile*0.34, bild*1.7)) - 0.5;',
-    '  float j2 = rand(vec2(zeile*0.37 + 11.0, bild*0.61)) - 0.5;',
-    '  float ver = (j1*1.25 + j2*0.22) * 0.0019 * V * (1.0 + uGlitch*7.0);',
-    '  ver += sin(vUv.y*8.0  + uTime*1.15)*0.00085*V;',
-    '  ver += sin(vUv.y*29.0 - uTime*2.30)*0.00040*V;',
-    /* ---- Spurband ----
-       Der Kopf trifft die Spur nicht ganz; die Stoerung wandert langsam
-       durchs Bild, weil Band- und Kopfdrehzahl nicht exakt passen. */
-    '  float spur = fract(uTime*0.068);',
-    '  float nahSpur = smoothstep(0.050, 0.0, abs(vUv.y - spur));',
-    '  ver += nahSpur * (rand(vec2(zeile, bild*1.7))-0.5) * 0.020 * (0.35+uGlitch*1.5) * V;',
-    /* ---- Kopfumschaltung ----
-       Das verlaesslichste Erkennungszeichen eines VHS-Bandes: ganz unten,
-       in den letzten Zeilen, wechselt das Laufwerk den Kopf. Dort ist
-       keine Spur mehr, dort reisst das Bild seitlich weg. Ein echter
-       Rekorder verdeckt diesen Streifen knapp — ein abgespieltes Band
-       auf einem Schirm, der das ganze Bild zeigt, nicht. */
-    '  float ks = smoothstep(0.038, 0.0, vUv.y);',
-    '  float kss = rand(vec2(zeile*3.1, bild)) - 0.5;',
-    '  ver += ks * (0.0110 + kss*0.034) * V;',
-    /* ---- Aussetzer ----
-       Eine Stelle, an der die Beschichtung fehlt. Der Kopf findet dort
-       nichts und schreibt, was er zuletzt hatte: einen kurzen hellen
-       Strich mitten in der Zeile. Nicht gleichmaessig verteilt — sie
-       kommen in Schueben, deshalb haengt die Schwelle am Bild. */
-    '  float az = rand(vec2(zeile*0.73, bild));',
-    '  float aktiv = step(0.9992 - uGlitch*0.010, az);',
-    '  float a0 = rand(vec2(zeile, bild+3.0))*0.88;',
-    '  float al = 0.010 + rand(vec2(zeile*1.9, bild*0.3))*0.040;',
-    '  float ausf = aktiv * step(a0, vUv.x) * step(vUv.x, a0+al);',
-    '  vec2 uv = vUv + vec2(ver, 0.0);',
-    /* ---- Helligkeit ----
-       Drei Abtastungen in einer Reihe. Die mittlere traegt das Bild, die
-       beiden anderen tun zweierlei: sie begrenzen die Bandbreite — ein
-       Band kann keine Kante, die schmaler ist als sein eigener
-       Bildpunkt — und sie liefern das Ueberschwingen. Ein VHS-Rekorder
-       hebt die Helligkeit vor dem Aufnehmen an und senkt sie beim
-       Abspielen wieder; was dabei uebrig bleibt, ist der helle Saum
-       rechts neben jeder dunklen Kante. Nach rechts, nicht nach beiden
-       Seiten: das Signal laeuft in der Zeit, und die Zeit laeuft nur
-       vorwaerts. */
-    '  float y0 = luma(band(uv));',
-    '  float yl = luma(band(uv - vec2(uLs, 0.0)));',
-    '  float yr = luma(band(uv + vec2(uLs, 0.0)));',
-    '  float yl2 = luma(band(uv - vec2(uLs*2.3, 0.0)));',
-    '  float Y = y0*0.58 + yl*0.22 + yr*0.20;',
-    '  Y += (y0 - yl) * 0.52 * V;',
-    '  Y -= (yl - yl2) * 0.26 * V;',
-    /* ---- Farbe ----
-       Der Farbtraeger liegt weit unter der Helligkeit und wird breit
-       verschmiert gelesen. Gemittelt wird das ganze Bild; was davon als
-       Farbe uebrig bleibt, ist die Differenz zu seiner eigenen
-       Helligkeit. Die Mitte des Kerns liegt ein Stueck rechts von der
-       Helligkeit, denn der Farbteil des Signals kommt verspaetet — das
-       ist der Grund, warum Farbe auf einem Band aus ihren Kanten
-       herauslaeuft. */
-    '  vec2 uvC = uv + vec2(uCs*1.7, 0.0);',
-    '  vec3 cm = vec3(0.0); float cw = 0.0;',
-    '  for(int i=0;i<' + quality.chroma + ';i++){',
-    '    float t = float(i) - ' + ((quality.chroma-1)/2).toFixed(1) + ';',
-    '    float w = 1.0 - abs(t)/' + (((quality.chroma-1)/2)+1).toFixed(1) + ';',
-    '    cm += band(uvC + vec2(t*uCs, 0.0)) * w; cw += w;',
-    '  }',
-    '  cm /= cw;',
-    '  vec3 chroma = cm - luma(cm);',
-    /* Die Saettigung schwankt von Zeile zu Zeile, weil die Regelung des
-       Farbtraegers der Zeile hinterherlaeuft. */
-    '  chroma *= 1.0 + (rand(vec2(zeile*0.21, bild*0.47))-0.5)*0.12*V;',
-    '  vec3 col = vec3(Y) + chroma;',
-    /* ---- Geisterbild ----
-       Ein schwacher, nach rechts versetzter Abdruck. Bei einer Kopie
-       einer Kopie steht er im Bild, weil das Signal auf dem Weg
-       mehrfach reflektiert wurde. */
-    '  col += band(uv - vec2(0.0065, 0.0)) * 0.050 * V;',
-    /* ---- Bandrauschen ----
-       Waagerecht gestreckt, nicht punktfoermig: der Kopf liest die Zeile
-       der Laenge nach, also ist das Rauschen entlang der Zeile
-       zusammenhaengend und quer dazu nicht. Genau das unterscheidet
-       Bandrauschen von dem Pixelgries, den ein Zufallsgenerator pro
-       Bildpunkt erzeugt. In dunklen Partien steht es hoeher ueber dem
-       Signal, also sieht man es dort. */
-    '  float ns = weich(vec2(uv.x*uAus.x*0.30, zeile*1.7) + vec2(uTime*53.0, uTime*11.0));',
-    '  float lum = luma(col);',
-    '  col += (ns-0.5) * 0.034 * V * (0.35 + 0.65*(1.0 - smoothstep(0.0, 0.45, lum)));',
-    /* Der Aussetzer steht ueber allem: er ist kein Bild, er ist die
-       Abwesenheit von Bild. */
-    '  col = mix(col, vec3(0.80,0.82,0.86), ausf*0.88);',
-    /* In der Spur und unter dem Kopfwechsel reisst die Farbe zuerst ab —
-       Farbe braucht mehr Signal als Helligkeit. */
-    '  col = mix(col, vec3(luma(col)), clamp(nahSpur*0.55 + ks*0.75, 0.0, 1.0) * V);',
-    /* ---- Zeilen ----
-       Erst ganz am Ende, auf dem Schirm, nicht im Signal. Wenn eine
-       Zeile weniger als zwei Bildpunkte hoch ist, wird sie
-       ausgeblendet: zwei feine Gitter uebereinander ergeben Moire, und
-       Moire sieht nach nichts aus. */
-    '  float zdick = uAus.y/uZeil;',
-    '  float zm = 0.5 - 0.5*cos(vUv.y*uZeil*6.28319);',
-    '  col *= 1.0 - 0.13*V*smoothstep(1.4, 2.8, zdick)*zm;',
-    /* Gehobenes Schwarz. Ein Band hat keins: der Sockel des Signals
-       liegt ueber null, deshalb ist das Dunkel auf einem Band nie
-       schwarz, sondern ein sehr dunkles Grau mit einem Stich. */
-    '  col = col*(1.0 - 0.030*V) + vec3(0.009, 0.011, 0.015)*V;',
-    /* ---- Filmkorn ----
-       Das Band ist von Film abgefilmt, also traegt es dessen Korn. Korn
-       ist keine Stoerung ueber dem Bild, sondern das Bild selbst: die
-       Schwaerzung besteht aus einzelnen Silberkoernern, deren Dichte
-       schwankt. Deshalb multiplikativ und nicht addiert.
-       Zwei Oktaven — feines Korn und die groberen Klumpen, zu denen es
-       sich zusammenlegt. Gerechnet wird in Bildhoehen, nicht in
-       Bildpunkten: sonst waere das Korn auf einem grossen Schirm
-       feiner als auf einem kleinen, und im Kino ist es das auch nicht.
-       Die Glocke ueber der Helligkeit: im Schwarz ist kein Silber
-       entwickelt, im Weiss alles, nur dazwischen schwankt es. */
-    '  vec2 kp = vUv * vec2(uAus.x/uAus.y, 1.0) * 260.0;',
-    '  vec2 kz = vec2(bild*17.13, bild*29.71);',
-    '  float korn = (weich(kp + kz) - 0.5) * 0.66',
-    '             + (weich(kp*0.47 + kz*1.7) - 0.5) * 0.34;',
-    '  float lk = clamp(luma(col), 0.0, 1.0);',
-    '  col *= 1.0 + korn * sqrt(lk) * (1.0-lk) * uKorn * (0.60 + 0.40*V);',
-    '  float vig = dot(vUv-0.5, vUv-0.5);',
-    '  col *= 1.0 - vig*(1.05+0.60*V);',
-    '  float ca = (0.0010 + uGlitch*0.004)*(0.4+V*0.6);',
-    '  vec4 hud = texture2D(tHud, vUv + vec2(ca,0.0));',
-    '  col = mix(col, hud.rgb*(1.0-uNv*0.35), hud.a*0.95);',
-    // Beim Zurückspulen reißt das Bild in Streifen, statt in Punkte zu
-    // zerfallen: ein Laufwerk verliert die Spur, es rauscht nicht.
-    '  if(uStatic > 0.001){',
-    '    float sb = floor(uv.y*uRes.y/3.0);',
-    '    float sv = weich(vec2(sb*0.21, uTime*7.0));',
-    '    vec3 streif = vec3(0.06 + 0.5*step(0.62, sv));',
-    '    col = mix(col, streif, uStatic);',
-    '  }',
-    '  gl_FragColor = vec4(max(col,0.0)*uFade, 1.0);',
-    '}'
-  ].join('\n')
+  fragmentShader: FTBand.wiedergabe(quality)
 });
 postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2), postMat));
 
@@ -4945,91 +4508,19 @@ postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2), postMat));
 
 const HUDS = { tapes:0, battery:100, stamina:1, signal:0, nv:false, time:0, exit:null };
 function drawHud(){
-  const W = HUD_W, H = HUD_H;
-  hudX.clearRect(0,0,W,H);
-  const F = Math.round(H*0.048), PAD = Math.round(H*0.062);
-  hudX.textBaseline = 'top';
-  hudX.shadowColor = 'rgba(0,0,0,0.8)'; hudX.shadowBlur = Math.max(3, F*0.28);
-  hudX.font = 'bold ' + F + 'px "Courier New",monospace';
-
-  /* --- oben links: Aufnahme --- */
-  if(Math.sin(HUDS.time*3.2) > 0){
-    hudX.fillStyle = 'rgba(206,52,42,0.96)';
-    hudX.beginPath(); hudX.arc(PAD+F*0.42, PAD+F*0.5, F*0.30, 0, 7); hudX.fill();
-    hudX.fillStyle = 'rgba(244,242,232,0.96)';
-    hudX.fillText('REC', PAD+F*1.05, PAD);
-  }
-  hudX.fillStyle = 'rgba(238,234,214,0.86)';
-  hudX.fillText(HUDS.nv ? 'NIGHTSHOT' : 'SP', PAD, PAD + F*1.3);
-
-  /* --- oben rechts: Datum und Zeitcode (Platz für die Pausentaste) --- */
-  const sec = HUDS.time + 42.7;
-  const hh = String(11 + ((sec/3600)|0)).padStart(2,'0'),
-        mm = String((13 + ((sec/60|0)%60))%60).padStart(2,'0'),
-        ss = String(sec%60|0).padStart(2,'0'),
-        ff = String(Math.floor((sec%1)*30)).padStart(2,'0');
-  const rightPad = PAD + Math.round(W*0.085);
-  hudX.fillStyle = 'rgba(248,246,236,0.94)';
-  const d1 = '10/17/1989', d2 = hh+':'+mm+':'+ss+':'+ff;
-  hudX.fillText(d1, W-rightPad-hudX.measureText(d1).width, PAD);
-  hudX.fillText(d2, W-rightPad-hudX.measureText(d2).width, PAD + F*1.3);
-
-  /* --- unten links: Bänder, Signal, Ausdauer, Akku --- */
-  const bw = Math.round(W*0.17), bh = Math.round(F*0.60);
-  const bx = PAD, by = H - PAD - bh;
-  hudX.strokeStyle = 'rgba(232,226,200,0.8)'; hudX.lineWidth = 2;
-  hudX.strokeRect(bx, by, bw, bh);
-  hudX.fillStyle = 'rgba(232,226,200,0.8)';
-  hudX.fillRect(bx+bw+2, by+bh*0.28, 4, bh*0.44);
-  const lvl = clamp(HUDS.battery/100, 0, 1);
-  hudX.fillStyle = lvl > 0.25 ? 'rgba(230,224,196,0.9)'
-                 : (Math.sin(HUDS.time*7) > 0 ? 'rgba(220,74,56,0.95)' : 'rgba(90,30,24,0.6)');
-  hudX.fillRect(bx+3, by+3, Math.max(0,(bw-6)*lvl), bh-6);
-  hudX.font = 'bold ' + Math.round(F*0.68) + 'px "Courier New",monospace';
-  hudX.fillStyle = 'rgba(226,220,192,0.8)';
-  hudX.fillText(Math.round(HUDS.battery) + '%', bx + bw + 12, by + bh*0.10);
-
-  const sy = by - F*0.62;                        // Ausdauer
-  hudX.fillStyle = 'rgba(150,142,110,0.34)'; hudX.fillRect(bx, sy, bw, 4);
-  // Wer rennen will, aber nicht mehr kann, sieht den Balken blinken
-  const leer = HUDS.ausgepustet && Math.sin(HUDS.time*14) > 0;
-  hudX.fillStyle = leer ? 'rgba(226,90,60,0.95)'
-                 : (HUDS.stamina > 0.2 ? 'rgba(206,196,156,0.75)' : 'rgba(206,120,80,0.8)');
-  hudX.fillRect(bx, sy, bw*Math.max(clamp(HUDS.stamina,0,1), leer ? 0.12 : 0), 4);
-
-  if(HUDS.signal > 0.01){                        // Bandsignal
-    const gy = sy - F*0.72;
-    hudX.fillStyle = 'rgba(150,142,110,0.30)'; hudX.fillRect(bx, gy, bw, 5);
-    hudX.fillStyle = 'rgba(228,208,132,0.9)';   hudX.fillRect(bx, gy, bw*clamp(HUDS.signal,0,1), 5);
-    hudX.fillStyle = 'rgba(228,214,164,0.7)';
-    hudX.fillText('SIGNAL', bx + bw + 12, gy - F*0.22);
-  }
-  hudX.font = 'bold ' + F + 'px "Courier New",monospace';
-  hudX.fillStyle = 'rgba(242,236,206,0.92)';
-  hudX.fillText('BÄNDER ' + HUDS.tapes + '/' + CFG.tapes, bx, by - F*2.6);
-
-  /* --- oben Mitte: Richtung zum Ausgang, sobald das Foto gefunden ist --- */
-  if(HUDS.exit !== null && HUDS.exit !== undefined){
-    const cx = W/2, cy = PAD + F*0.95, R = F*0.8;
-    hudX.save();
-    hudX.translate(cx, cy);
-    hudX.rotate(HUDS.exit);
-    hudX.fillStyle = 'rgba(228,208,132,0.78)';
-    hudX.beginPath();
-    hudX.moveTo(0,-R); hudX.lineTo(R*0.52, R*0.5); hudX.lineTo(0, R*0.18); hudX.lineTo(-R*0.52, R*0.5);
-    hudX.closePath(); hudX.fill();
-    hudX.restore();
-    hudX.font = 'bold ' + Math.round(F*0.62) + 'px "Courier New",monospace';
-    hudX.fillStyle = 'rgba(228,208,132,0.6)';
-    const lab = 'AUSGANG';
-    hudX.fillText(lab, cx - hudX.measureText(lab).width/2, cy + F*0.95);
-  }
+  FTBand.anzeige(hudX, HUD_W, HUD_H, {
+    zeit:HUDS.time, nv:HUDS.nv, akku:HUDS.battery, puste:HUDS.stamina,
+    ausgepustet:HUDS.ausgepustet,
+    balken:[['SIGNAL', HUDS.signal]],
+    zeilen:['BÄNDER ' + HUDS.tapes + '/' + CFG.tapes],
+    pfeil:HUDS.exit, pfeilText:'AUSGANG',
+  });
   hudTex.needsUpdate = true;
 }
 
 /* ========================== 10  Ton ========================== */
 
-const SND = { on:true, ctx:null };
+const SND = { on:FTBand.tonAn(), ctx:null };
 function initAudio(){
   if(SND.ctx) return;
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -5231,7 +4722,8 @@ function setMusic(on){
 }
 
 function setSound(on){
-  SND.on = on;
+  SND.on = on; FTBand.merkeTon(on);
+  $('bTon').textContent = 'TON: ' + (on ? 'AN' : 'AUS');
   if(!SND.ctx) return;
   SND.master.gain.setTargetAtTime(on?1:0, SND.ctx.currentTime, 0.05);
 }
@@ -5586,16 +5078,8 @@ function checkDoor(){
 
 /* ---------- Zustandswechsel ---------- */
 const scPause = $('scPause'), scEnd = $('scEnd');
-let wakeLock = null;
 
-async function goFullscreen(){
-  try{
-    if(IS_TOUCH && document.documentElement.requestFullscreen && !document.fullscreenElement)
-      await document.documentElement.requestFullscreen({ navigationUI:'hide' });
-    if(screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape');
-  }catch(e){}
-  try{ if('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); }catch(e){}
-}
+const goFullscreen = FTBand.vollbild;
 
 function startGame(){
   initAudio();
@@ -5604,6 +5088,7 @@ function startGame(){
   for(const m of MENUS) if(m) m.classList.add('hidden');
   elHud.classList.remove('hidden');
   musikStopp();                      // im Spiel läuft keine Musik
+  FTBand.stand.neu();                // eine neue Kassette: Zeit und Akku auf Anfang
   S.phase = 'play';
   clock.getDelta();
   toast('BAND LÄUFT', 2.0);
@@ -6165,18 +5650,17 @@ function winStep(dt){
   S.glitch = Math.min(1, S.endT*0.8);
   postMat.uniforms.uStatic.value = S.endT > 0.6 ? Math.min((S.endT-0.6)*2, 1) : 0;
   if(S.endT > 1.1) postMat.uniforms.uFade.value = Math.max(0, 1-(S.endT-1.1)*1.8);
-  if(S.endT > 2.0 && scEnd.classList.contains('hidden')){
-    endScreen('AUSGESTIEGEN',
-      'Die Tür fällt hinter dir zu.<br>' + CFG.tapes + ' Bänder, ein Foto und ein Treppenhaus ins Nichts.' +
-      (S.hasPhoto ? '' : '<br>Das Foto liegt noch da unten.') +
-      (EBENEN_DA ? '<br><br>Das Treppenhaus geht nur nach unten. Unten steht Wasser.' : ''));
-    /* Wer Ebene 0 geschafft hat, kommt hier weiter — der Knopf steht nur
-       nach einem Ausstieg da, nicht nach einem Tod. */
-    if(EBENEN_DA){
-      localStorage.setItem('ft_ebene1', '1');      // Band 2 ist jetzt gelesen
-      const weiter = $('bWeiterPool');
-      if(weiter) weiter.style.display = '';
-    }
+  if(S.endT > 1.7 && !S.weiter){
+    S.weiter = true;
+    elHud.classList.add('hidden');
+    /* Kein Endbild: das Spiel ist hier nicht zu Ende. Die Spur reißt, und
+       auf der anderen Seite des Risses steht Wasser. */
+    if(EBENEN_DA)
+      FTBand.weiterNach(1, './poolrooms/index.html',
+        'Die Tür fällt hinter dir zu.\nDas Treppenhaus geht nur nach unten.\nUnten steht Wasser.',
+        S.t, S.battery);
+    else endScreen('AUSGESTIEGEN',
+      'Die Tür fällt hinter dir zu.<br>' + CFG.tapes + ' Bänder und ein Treppenhaus ins Nichts.');
   }
 }
 
@@ -6343,55 +5827,35 @@ $('bResume').addEventListener('click', resumeGame);
   zeigen();
   bm.addEventListener('click', () => { setMusic(!MUSIC.on); zeigen(); });
 }
+$('bTon').textContent = 'TON: ' + (SND.on ? 'AN' : 'AUS');
+$('bTon').addEventListener('click', () => setSound(!SND.on));
 $('bQuit').addEventListener('click', () => location.reload());
 $('bNewSeed').addEventListener('click', () => { location.search = '?seed=' + (Math.random()*1e9|0); });
-$('bWeiterPool').addEventListener('click', () => location.href = './poolrooms/index.html');
 
-/* ---------- Bandwahl: dieselbe Kassette, zwei Ebenen ----------
-   Ebene 1 liegt in einer eigenen Datei, weil sie eine neuere three-Fassung
-   braucht und dieses Band hier schon acht Megabyte wiegt. Für den Spieler
-   ist es ein Spiel: ein Eintrag, ein Titelbild, eine Auswahl. */
+/* ---------- Weiterspielen ----------
+   Es ist ein Spiel, keine Sammlung: vorn steht nur der Anfang. Wer schon
+   weiter war, bekommt die Stelle angeboten, an der es weitergeht.
+   Die Ziele nennen die Datei ausdrücklich: ein Webserver ergänzt die
+   index.html von selbst, der Asset-Lader der App tut das nicht. */
 {
-  const b0 = $('bEbene0'), sub = $('titleSub');
-  /* Jedes Band schaltet das nächste frei. Wer nur Ebene 0 gesehen hat,
-     soll gar nicht erst wissen, was danach kommt.
-     Die Ziele nennen die Datei ausdrücklich: ein Webserver ergänzt die
-     index.html von selbst, der Asset-Lader der App tut das nicht. */
-  const baender = [
-    { knopf: $('bEbene1'), schluessel: 'ft_ebene1', ziel: './poolrooms/index.html', vor: 'EBENE 0' },
-    { knopf: $('bEbene2'), schluessel: 'ft_ebene2', ziel: './wiese/index.html',     vor: 'EBENE 1' }
+  const stellen = [
+    { nr:1, knopf:$('bEbene1'), ziel: './poolrooms/index.html' },
+    { nr:2, knopf:$('bEbene2'), ziel: './wiese/index.html' }
   ];
-  b0.addEventListener('click', () => {
-    b0.classList.add('sel');
-    for(const b of baender) b.knopf.classList.remove('sel');
-    sub.innerHTML = 'SUBLEVEL 0 &nbsp;·&nbsp; LOST FOOTAGE';
-  });
-  for(const b of baender){
-    if(!EBENEN_DA){
-      b.knopf.style.opacity = '.35';
-      b.knopf.title = 'In der Einzeldatei nicht enthalten.';
-    } else if(localStorage.getItem(b.schluessel) !== '1'){
-      b.knopf.style.opacity = '.45';
-      b.knopf.title = 'Erst ' + b.vor + ' überstehen.';
-    }
+  let etwas = false;
+  for(const b of stellen){
+    const da = EBENEN_DA && localStorage.getItem('ft_ebene' + b.nr) === '1';
+    b.knopf.classList.toggle('hidden', !da);
+    etwas = etwas || da;
     b.knopf.addEventListener('click', () => {
-      if(!EBENEN_DA){
-        sub.innerHTML = 'DIE WEITEREN BÄNDER GIBT ES NUR IN DER APP &nbsp;·&nbsp; ODER IM NETZ';
-        sndDenied();
-        return;
-      }
-      if(localStorage.getItem(b.schluessel) !== '1'){
-        sub.innerHTML = 'DIESES BAND IST NOCH NICHT GELESEN &nbsp;·&nbsp; ERST ' + b.vor;
-        sndDenied();
-        return;
-      }
-      initAudio();
-      location.href = b.ziel;
+      musikStopp();
+      FTBand.weiterNach(b.nr, b.ziel, '', FTBand.stand.zeit(), FTBand.stand.akku());
     });
   }
+  $('weiterBox').classList.toggle('hidden', !etwas);
 }
 $('bAgain').addEventListener('click', () => location.reload());
-$('bAgainSeed').addEventListener('click', () => { location.search = '?seed=' + (Math.random()*1e9|0); });
+$('bZumTitel').addEventListener('click', () => location.reload());
 document.addEventListener('visibilitychange', () => {
   if(document.hidden){ if(S.phase === 'play') pauseGame(); }
   else tonWecken();
@@ -6433,23 +5897,7 @@ setInterval(() => {
 drawHud();
 frame();
 
-/* ---------- Empfindlichkeit des Umsehens ----------
-   Ein Regler im Pausenbild, über alle Bänder hinweg gemerkt. */
-{
-  const regler = $('empfRegler'), wert = $('empfWert');
-  if(regler){
-    const zeigen = () => { if(wert) wert.textContent = EMPF.toFixed(1).replace('.', ',') + '×'; };
-    regler.value = Math.round(EMPF * 100);
-    zeigen();
-    regler.addEventListener('input', () => {
-      EMPF = clamp(regler.value / 100, 0.3, 2.5);
-      localStorage.setItem('ft_empf', String(EMPF));
-      zeigen();
-    });
-    for(const art of ['pointerdown','pointermove','pointerup'])
-      regler.addEventListener(art, e => e.stopPropagation());
-  }
-}
+FTBand.empfindlichkeit(v => { EMPF = v; });
 
 /* Prüfhaken für die Messung von außen — dieselbe Handhabe wie in den
    anderen Bändern, damit sich alle drei gleich testen lassen. */
@@ -6570,5 +6018,5 @@ window.FT = {
   toeten(){ MON.pos.set(S.pos.x - Math.sin(S.yaw)*2.5, 0, S.pos.z - Math.cos(S.yaw)*2.5); die(); },
   todZeit(t){ S.todFest = true; S.endT = t; S.todTon = 9; },
   MAT, THREE, scene, camera, POST: postMat, BAND: bandMat,
-  S, IN, MUSIC, SND, MON,
+  S, IN, MUSIC, SND, MON, EXIT,
 };

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as skelettKlon } from 'three/addons/utils/SkeletonUtils.js';
+const FTB = window.FTBand;           // band.js: was alle Ebenen teilen
 
 /* ======================================================================
    FOUND TAPE · EBENE 2 — DIE WIESE
@@ -21,8 +22,8 @@ const QUAL = {
   high: { netz:176, weite:300, schatten:true,  sicht:1.0 },
 };
 const IS_TOUCH = matchMedia('(hover: none)').matches || 'ontouchstart' in window;
-let qKey = localStorage.getItem('wi_q') || (IS_TOUCH ? 'low' : 'high');
-if(!QUAL[qKey]) qKey = 'mid';
+/* Eingestellt wird einmal, vorn im Titelbild, und es gilt für alles. */
+const qKey = { low:'low', mid:'mid', ultra:'high' }[FTB.stufe()];
 const Q = QUAL[qKey];
 
 /* Es gibt genau eine Stellschraube: wie schnell eine unbeobachtete
@@ -33,8 +34,7 @@ const GRADE = {
   normal: { drang:0.150, ruf:20, name:'Normal' },
   nah:    { drang:0.215, ruf:15, name:'Nah' },
 };
-let gKey = localStorage.getItem('wi_diff') || 'normal';
-if(!GRADE[gKey]) gKey = 'normal';
+const gKey = { baby:'fern', normal:'normal', extreme:'nah' }[FTB.grad()];
 let GR = GRADE[gKey];
 
 /* Kein Zeitlimit. Das Band läuft mit und endet nicht von allein —
@@ -52,7 +52,7 @@ renderer.toneMappingExposure = 0.98;
 renderer.shadowMap.enabled = Q.schatten;
 
 const scene  = new T.Scene();
-const camera = new T.PerspectiveCamera(72, 16/9, 0.1, 900);
+const camera = new T.PerspectiveCamera(FTB.SICHT, 16/9, 0.1, 900);
 
 /* Der Dunst hat genau die Farbe des Horizonts. Dadurch löst sich die
    Wiese am Rand auf, statt an einer Kante aufzuhören. */
@@ -458,9 +458,7 @@ new GLTFLoader().load('./modelle/sirene.glb', gltf => {
   });
   sieVorlage = { wurzel: g, klippe: gltf.animations || [] };
   sieGeladen = true;
-  ladeStand = 1;
-}, e => { if(e.total) ladeStand = Math.min(0.95, e.loaded / e.total); },
-   () => { sieGeladen = true; ladeStand = 1; });
+}, undefined, () => { sieGeladen = true; });
 
 function neueGestalt(abstand){
   if(!sieVorlage) return null;
@@ -701,7 +699,7 @@ function durchschlagAusloesen(){
 }
 
 /* ======================= 8  Ton ======================= */
-const SND = { an:true, ctx:null };
+const SND = { an:FTB.tonAn(), ctx:null };
 function tonStart(){
   if(SND.ctx) return;
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -836,156 +834,39 @@ function schreckTon(){
   o.connect(g); g.connect(SND.master); o.start(); o.stop(ac.currentTime+2.0);
 }
 function tonSchalten(an){
-  SND.an = an;
+  SND.an = an; FTB.merkeTon(an);
   if(SND.ctx) SND.master.gain.setTargetAtTime(an ? 0.9 : 0, SND.ctx.currentTime, 0.05);
   $('bTon').textContent = 'TON: ' + (an ? 'AN' : 'AUS');
 }
 
 /* ======================= 9  Bildnachbearbeitung ======================= */
-/* Dasselbe Band wie in Ebene 0 und 1: Linsenverzug, Kopfspur, Bandlauf,
-   Blockversatz, Korn, Zeilen. Neu ist nur, was ihr Rundfunk anrichtet. */
-const bildRT = new T.WebGLRenderTarget(16, 16, {
-  minFilter:T.LinearFilter, magFilter:T.LinearFilter, type:T.HalfFloatType });
-const postScene = new T.Scene();
-const postCam = new T.OrthographicCamera(-1,1,1,-1,0,1);
-const postMat = new T.ShaderMaterial({
-  uniforms: {
-    uBild:  { value: bildRT.texture },
-    uZeit:  { value: 0 },
-    uStoer: { value: 0 },
-    uNah:   { value: 0 },
-    uEnde:  { value: 0 },
-    uVhs:   { value: 0.42 },
-    uLens:  { value: 0.34 },
-    uPixel: { value: new T.Vector2(1,1) },
-    uAus:   { value: new T.Vector2(1,1) },
-  },
-  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy,0.0,1.0); }`,
-  fragmentShader: `
-    precision highp float;
-    uniform sampler2D uBild;
-    uniform float uZeit, uStoer, uNah, uEnde, uVhs, uLens;
-    uniform vec2 uPixel, uAus;
-    varying vec2 vUv;
-    float lrm(vec2 c){ return fract(sin(dot(c, vec2(12.9898,78.233))) * 43758.5453); }
-    /* Weiches Rauschen: zwischen den Stützstellen wird überblendet. Hartes
-       Punktrauschen sieht aus wie ein Fehler im Bildspeicher, nicht wie Korn. */
-    float weich(vec2 p){
-      vec2 i = floor(p), f = fract(p);
-      f = f*f*(3.0-2.0*f);
-      float a = lrm(i), b = lrm(i+vec2(1.0,0.0));
-      float c2 = lrm(i+vec2(0.0,1.0)), d = lrm(i+vec2(1.0,1.0));
-      return mix(mix(a,b,f.x), mix(c2,d,f.x), f.y);
-    }
-    vec3 hi(vec2 p){ return max(texture2D(uBild, clamp(p,0.002,0.998)).rgb - 0.80, 0.0); }
-    vec3 bloom(vec2 p){
-      vec2 r = vec2(0.008,0.011);
-      vec3 s = hi(p+vec2(r.x,0.))+hi(p-vec2(r.x,0.))+hi(p+vec2(0.,r.y))+hi(p-vec2(0.,r.y))
-            + hi(p+r*0.7)+hi(p-r*0.7)+hi(p+vec2(r.x,-r.y)*0.7)+hi(p+vec2(-r.x,r.y)*0.7);
-      vec2 w = r*2.8;
-      s += hi(p+vec2(w.x,0.))+hi(p-vec2(w.x,0.))+hi(p+vec2(0.,w.y))+hi(p-vec2(0.,w.y));
-      return s/12.0;
-    }
-    void main(){
-      float V = uVhs;
-      float St = uStoer;
-      vec2 uv = vUv;
-      vec2 cc = uv - 0.5;
-      uv = 0.5 + cc*(1.0 + uLens*dot(cc,cc))/(1.0 + uLens*0.22);
-      uv.x += sin(uv.y*88.0 + uZeit*2.4)*0.0011*V*(1.0 + St*4.0);
-      float bandPos = fract(uZeit*0.10);
-      float band = smoothstep(0.045, 0.0, abs(uv.y-bandPos))*V;
-      uv.x += band*(lrm(vec2(uv.y, floor(uZeit*30.0)))-0.5)*0.028*(0.3 + St*2.2);
-      float row = floor(uv.y*48.0);
-      float blk = step(0.992 - St*0.45, lrm(vec2(row, floor(uZeit*16.0))));
-      uv.x += blk*(lrm(vec2(row,uZeit))-0.5)*0.22*St*(0.35 + V);
-      uv = clamp(uv, 0.002, 0.998);
-      float ca = (0.0010 + St*0.010 + band*0.002)*(0.4 + V*0.6);
-      vec3 col;
-      col.r = texture2D(uBild, uv + vec2(ca,0.0)).r;
-      col.g = texture2D(uBild, uv).g;
-      col.b = texture2D(uBild, uv - vec2(ca,0.0)).b;
-      col += bloom(uv) * vec3(1.0,0.98,0.94);
-      float lum = dot(col, vec3(0.299,0.587,0.114));
-      col = mix(col, vec3(lum), 0.10*V + 0.35*St);
-      col = toneMapping(col);
-      col += 0.018*V;
-      col *= 1.0 - 0.07*V*(0.5 - 0.5*sin(uv.y*uPixel.y*3.14159));
-      col *= 1.0 - 0.010*V*weich(vec2(floor(uv.y*uPixel.y)*0.37, floor(uZeit*18.0)));
-      float lf = clamp(dot(col, vec3(0.299,0.587,0.114)), 0.0, 1.0);
-      /* Kein Korn, kein Rauschen: was hier stand, sah nach Fehler aus
-         und nicht nach Band. */
-      float vig = dot(vUv-0.5, vUv-0.5);
-      col *= 1.0 - vig*(0.62 + 0.60*V + 0.9*uNah);
-      /* Ihr Rundfunk frisst das Bild von den Rändern her auf */
-      /* Ihr Rundfunk frisst das Bild von den Rändern her auf — in
-         Streifen, nicht in Punkten. */
-      if(St > 0.001){
-        float sb = floor(uv.y*uPixel.y/3.0);
-        vec3 streif = vec3(0.05 + 0.45*step(0.62, weich(vec2(sb*0.21, uZeit*7.0))));
-        col = mix(col, streif, clamp(St*St*1.15, 0.0, 1.0));
-      }
-      col *= 1.0 - uEnde;
-      gl_FragColor = vec4(col, 1.0);
-      #include <colorspace_fragment>
-    }`,
-});
-postScene.add(new T.Mesh(new T.PlaneGeometry(2,2), postMat));
+/* Dieselbe Kamera, dasselbe Laufwerk: die ganze Kette steht in band.js. */
+const KETTE = FTB.kette(T, renderer, { belichtung:0.98, gelb:0.55 });
+const UBILD = KETTE.U;
 
 /* ======================= 10  Anzeige und Ablauf ======================= */
 const ZEIT = { t: 0 };
-const STAND = { phase:'menu', t:0, endT:0, tode:0,
+const STAND = { phase:'laden', t:0, endT:0, tode:0,
                 naechste:999, rufT:9, taeter:null, lehre:12, gelehrt:false,
                 luegeT:50, luegeBis:0,
                 luftAn:0, atemT:5, windStill:0, himmelKrank:0, riss:0 };
-let ladeStand = 0;
 
-const scTitle = $('scTitle'), scDiff = $('scDiff'), scBrief = $('scBrief'),
-      scPause = $('scPause'), scEnd = $('scEnd');
-const MENUES = [scTitle, scDiff, scBrief, scPause, scEnd];
+const scPause = $('scPause'), scEnd = $('scEnd'), elHud = $('hud');
 function zeige(el){
-  for(const m of MENUES) m.classList.add('hidden');
-  if(el) el.classList.remove('hidden');
-  $('hud').classList.toggle('an', !el);
-  $('steuer').classList.toggle('an', !el && IS_TOUCH);
-}
-function zeitStr(sek){
-  const m = Math.max(0, Math.floor(sek/60)), s = Math.max(0, Math.floor(sek)%60);
-  return (m<10?'0':'')+m+':'+(s<10?'0':'')+s;
-}
-function bandStr(sek){
-  const h=(sek/3600)|0, m=((sek/60)|0)%60, s=(sek|0)%60, z=n=>(n<10?'0':'')+n;
-  return z(h)+':'+z(m)+':'+z(s);
+  for(const m of [scPause, scEnd]) m.classList.toggle('hidden', m !== el);
+  elHud.classList.toggle('hidden', !!el);
 }
 let meldT = 0;
-function melde(txt, sek){ const e=$('toast'); e.textContent=txt; e.classList.add('an'); meldT=sek||3; }
+function melde(txt, sek){ const e=$('toast'); e.textContent=txt; e.classList.add('on'); meldT=sek||3; }
+const NACHT = FTB.nachtsicht(T, scene, KETTE, melde);
+const zeitJetzt = () => FTB.stand.zeit() + STAND.t;
 let hudAcc = 0;
 function hudSchritt(dt){
+  bRun.classList.toggle('leer', P.kraft < 0.25);
+  if(meldT > 0){ meldT -= dt; if(meldT <= 0) $('toast').classList.remove('on'); }
   hudAcc += dt;
   if(hudAcc < 0.08) return;
   hudAcc = 0;
-  $('tc').textContent = bandStr(STAND.t);
-  const dm = mastAbstand();
-  $('restZeit').textContent = Math.round(dm) + ' m';
-
-  /* Wohin der Mast steht. Auf der Wiese sieht alles gleich aus; ohne
-     Richtungsangabe läuft man an ihm vorbei, ohne es zu merken.
-     Der Winkel ist bildbezogen: 0 heißt geradeaus.
-     Die Wiese ist eine Schleife, deshalb der kürzeste Weg über dW. */
-  /* Ausdauer sitzt im Knopf: der Ring leert sich, und wenn nichts mehr
-     da ist, wird er matt. Ohne das läuft man plötzlich langsamer und
-     hält es für einen Fehler. */
-  bRun.style.setProperty('--kraft', P.kraft.toFixed(3));
-  bRun.classList.toggle('leer', P.kraft < 0.25);
-
-  const zg = $('mastZeiger');
-  if(MAST.gruppe && !MAST.erreicht && STAND.phase === 'spiel'){
-    const mx = dW(P.x, MAST.x), mz = dW(P.z, MAST.z);
-    const winkel = Math.atan2(mx, -mz) + P.gier;
-    $('mastNadel').style.transform = 'rotate(' + winkel.toFixed(3) + 'rad)';
-    zg.classList.add('an');
-  } else zg.classList.remove('an');
-  $('band').classList.toggle('knapp', dm < 60);
   /* Selten — und dann lange genug, dass man es liest. Bei jedem Takt
      gewürfelt flackerte die Zahl fast jede Sekunde und sah nach einem
      Fehler aus statt nach einer Lüge. Jetzt einmal pro Minute, für
@@ -994,8 +875,20 @@ function hudSchritt(dt){
   if(STAND.luegeT <= 0){ STAND.luegeT = 45 + Math.random()*40; STAND.luegeBis = 1.5; }
   if(STAND.luegeBis > 0) STAND.luegeBis -= 0.08;
   const n = SIE.length + (STAND.luegeBis > 0 ? 1 : 0);
-  $('anzahl').textContent = n + (n === 1 ? ' GESTALT' : ' GESTALTEN');
-  if(meldT > 0){ meldT -= dt; if(meldT <= 0) $('toast').classList.remove('an'); }
+  /* Wohin der Mast steht. Auf der Wiese sieht alles gleich aus; ohne
+     Richtungsangabe läuft man an ihm vorbei, ohne es zu merken.
+     Der Winkel ist bildbezogen: 0 heißt geradeaus.
+     Die Wiese ist eine Schleife, deshalb der kürzeste Weg über dW. */
+  const dm = mastAbstand();
+  KETTE.anzeige({
+    zeit:zeitJetzt(), nv:NACHT.an, akku:NACHT.akku,
+    puste:P.kraft, ausgepustet:P.kraft < 0.06,
+    balken:[['SIGNAL', clamp(1 - (STAND.naechste ?? 999)/45, 0, 1)]],
+    zeilen:[n + (n === 1 ? ' GESTALT' : ' GESTALTEN')],
+    pfeil: MAST.gruppe && !MAST.erreicht
+      ? Math.atan2(dW(P.x, MAST.x), -dW(P.z, MAST.z)) + P.gier : null,
+    pfeilText:'MAST ' + Math.round(dm) + ' m',
+  });
 }
 
 function neuStart(){
@@ -1027,11 +920,10 @@ function neuStart(){
   }
   bodenAnker = { x:1e9, z:1e9 };
   bodenSetzen(P.x, P.z);
-  melde('DER MAST STEHT 230 m WEIT. SIE STEHEN NÄHER.', 5);
+  melde('GEH ZUM ROTEN LICHT\nSIEH SIE AN, DANN STEHEN SIE STILL', 6.5);
 }
 function spielStart(){
-  tonStart();
-  if(SND.ctx && SND.ctx.state === 'suspended') SND.ctx.resume();
+  tonStart(); tonWecken();
   neuStart();
   STAND.phase = 'spiel';
   zeige(null);
@@ -1039,6 +931,8 @@ function spielStart(){
 function pause(){
   if(STAND.phase !== 'spiel') return;
   STAND.phase = 'pause'; allesLos(); zeige(scPause);
+  $('pauseStats').innerHTML = 'ZUM MAST ' + Math.round(mastAbstand()) + ' m<br>AKKU ' +
+    Math.round(NACHT.akku) + '%<br>ZEIT ' + FTB.uhr(zeitJetzt());
   if(document.pointerLockElement) document.exitPointerLock();
 }
 function endBild(titel, text){
@@ -1046,7 +940,7 @@ function endBild(titel, text){
   $('endText').textContent = text;
   $('endStats').innerHTML =
     'ZUM MAST ' + (MAST.erreicht ? 'ANGEKOMMEN' : Math.round(mastAbstand()) + ' m GEFEHLT') +
-    ' &nbsp;·&nbsp; ZEIT ' + zeitStr(STAND.t) +
+    ' &nbsp;·&nbsp; ZEIT ' + FTB.uhr(zeitJetzt()) +
     '<br>GELAUFEN ' + Math.round(P.gelaufen) + ' m &nbsp;·&nbsp; SPRÜNGE ' +
     SIE.reduce((n,g) => n + g.spruenge, 0);
   zeige(scEnd);
@@ -1129,6 +1023,8 @@ function haltKnopf(el, an, aus){
 }
 haltKnopf(bRun, () => IN.run = true, () => IN.run = false);
 bMenu.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); pause(); });
+$('bNv').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation();
+  if(STAND.phase === 'spiel') NACHT.schalte(!NACHT.an); });
 
 function allesLos(){
   for(const k in KEY) KEY[k] = false;
@@ -1142,6 +1038,7 @@ addEventListener('keydown', e => {
   KEY[e.code] = true;
   if(e.code === 'ShiftLeft' || e.code === 'ShiftRight') IN.run = true;
   if(e.key.toLowerCase() === 'm') tonSchalten(!SND.an);
+  if(e.key.toLowerCase() === 'f' && STAND.phase === 'spiel') NACHT.schalte(!NACHT.an);
   if(e.code === 'Escape' && STAND.phase === 'spiel') pause();
   if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
 });
@@ -1177,30 +1074,26 @@ function zeichnen(){
   himmelMat.uniforms.uUnten.value.setHex(0xa9d2ef).lerp(FALSCH_UNTEN, krank*0.85);
   scene.fog.color.copy(HORIZONT).lerp(FALSCH_UNTEN, krank*0.7);
   scene.fog.density = 0.0145 + krank*0.006;
-  postMat.uniforms.uZeit.value = ZEIT.t;
   /* Kein Balken, keine Verwaltung: das Bild reagiert nur auf das, was
      gerade passiert. */
-  postMat.uniforms.uStoer.value = DURCH.t > 0 ? 0.30 : clamp(STAND.riss, 0, 1);
-  postMat.uniforms.uNah.value = lerp(postMat.uniforms.uNah.value,
-    clamp(1 - (STAND.naechste ?? 999)/45, 0, 1), 0.12);
-  postMat.uniforms.uEnde.value =
+  const stoer = DURCH.t > 0 ? 0.30 : clamp(STAND.riss, 0, 1);
+  const nah = clamp(1 - (STAND.naechste ?? 999)/45, 0, 1);
+  const rein = STAND.phase === 'spiel' ? clamp(1.0 - STAND.t*1.3, 0, 1) : 0;
+  UBILD.uTime.value = ZEIT.t;
+  UBILD.uRed.value += ((STAND.phase === 'tot' ? 0.22 : nah*0.10) - UBILD.uRed.value)*0.12;
+  UBILD.uGlitch.value = 0.06 + nah*0.12 + stoer*0.9 + rein*0.7;
+  UBILD.uStatic.value = Math.max(rein, clamp(stoer*stoer*1.15, 0, 1));
+  UBILD.uFade.value = STAND.phase === 'laden' ? 0 : 1 - (
     STAND.phase === 'tot'    ? clamp(STAND.endT*0.7, 0, 1) :
-    STAND.phase === 'fertig' ? clamp((STAND.endT-1.2)*0.8, 0, 1) : 0;
-  renderer.setRenderTarget(bildRT);
-  renderer.clear();
-  renderer.render(scene, camera);
-  renderer.setRenderTarget(null);
-  renderer.render(postScene, postCam);
+    STAND.phase === 'fertig' ? clamp((STAND.endT-1.2)*0.8, 0, 1) : 0);
+  KETTE.zeichne(scene, camera);
 }
 function groesse(){
   const w = Math.max(320, innerWidth), h = Math.max(240, innerHeight);
   renderer.setPixelRatio(1);
   renderer.setSize(w, h, false);
   camera.aspect = w/h; camera.updateProjectionMatrix();
-  const rw = Math.max(320, Math.round(w*Q.sicht)), rh = Math.max(200, Math.round(h*Q.sicht));
-  bildRT.setSize(rw, rh);
-  postMat.uniforms.uPixel.value.set(rw, rh);
-  postMat.uniforms.uAus.value.set(w, h);   // Korn gehört auf den Schirm
+  KETTE.groesse(w, h, Q.sicht);
 }
 addEventListener('resize', groesse);
 groesse();
@@ -1228,6 +1121,7 @@ function schritt(dt){
       SND.wind.gain.setTargetAtTime((0.05 + P.tempo*0.012) * ruhe,
         SND.ctx.currentTime, STAND.windStill > 0.3 ? 0.12 : 0.4);
     }
+    NACHT.schritt(dt, camera);
     hudSchritt(dt);
   } else if(STAND.phase === 'tot'){
     STAND.endT += dt;
@@ -1245,12 +1139,12 @@ function schritt(dt){
     }
     camera.rotation.set(P.nick, P.gier, Math.sin(ZEIT.t*9)*0.03, 'YXZ');
     if(STAND.endT > 2.4 && scEnd.classList.contains('hidden'))
-      endBild('BAND REISST', 'Sie hat keinen Schritt gemacht. Sie war nur ' +
+      endBild('BAND GERISSEN', 'Sie hat keinen Schritt gemacht. Sie war nur ' +
         'plötzlich näher, und dann war sie hier.');
   } else if(STAND.phase === 'fertig'){
     STAND.endT += dt;
     if(STAND.endT > 2.4 && scEnd.classList.contains('hidden'))
-      endBild('AM MAST', 'Ein Betonfuß, ein rotes Licht, sonst nichts. Von hier aus ' +
+      endBild('ENDE DES BANDES', 'Ein Betonfuß, ein rotes Licht, sonst nichts. Von hier aus ' +
         'sieht man in alle Richtungen dasselbe — und vier Stellen, an denen sie ' +
         'stehen. Keine ist einen Schritt gegangen.');
   }
@@ -1262,38 +1156,15 @@ function bild(){
   zeichnen();
 }
 
-/* ======================= 13  Menü ======================= */
-zeige(scTitle);
+/* ======================= 13  Knöpfe in Pause und Ende ======================= */
 P.y = hoeheBei(0,0);
 bodenSetzen(0,0);
 camera.position.set(0, P.y + AUGEN, 0);
 camera.rotation.set(-0.02, 0.6, 0, 'YXZ');
 himmel.position.set(0,0,0);
 
-const DIFFTEXT = {
-  fern:   'Fern — unbeobachtet lässt sie sich rund zehn Sekunden Zeit bis zum Sprung.',
-  normal: 'Normal — unbeobachtet setzt sie nach etwa sieben Sekunden zum Sprung an.',
-  nah:    'Nah — keine fünf Sekunden. Sie ruft öfter, und du kommst kaum zum Horchen.',
-};
-document.querySelectorAll('.chip[data-diff]').forEach(el => {
-  el.classList.toggle('sel', el.dataset.diff === gKey);
-  el.addEventListener('click', () => {
-    document.querySelectorAll('.chip[data-diff]').forEach(o => o.classList.remove('sel'));
-    el.classList.add('sel');
-    gKey = el.dataset.diff; GR = GRADE[gKey];
-    localStorage.setItem('wi_diff', gKey);
-    $('diffText').textContent = DIFFTEXT[gKey];
-  });
-});
-document.querySelectorAll('.chip[data-q]').forEach(el => {
-  el.classList.toggle('sel', el.dataset.q === qKey);
-  el.addEventListener('click', () => { localStorage.setItem('wi_q', el.dataset.q); location.reload(); });
-});
-$('bStart').addEventListener('click', () => { tonStart(); zeige(scDiff); });
-$('bZurueck').addEventListener('click', () => zeige(scTitle));
-$('bPlay').addEventListener('click', () => zeige(scBrief));
-scBrief.addEventListener('click', spielStart);
-$('bWeiter').addEventListener('click', () => { if(STAND.phase==='pause'){ STAND.phase='spiel'; zeige(null); tonWecken(); } });
+const nochmal = () => { neuStart(); STAND.phase = 'spiel'; zeige(null); tonWecken(); };
+$('bResume').addEventListener('click', () => { if(STAND.phase==='pause'){ STAND.phase='spiel'; zeige(null); tonWecken(); } });
 /* Wer die App wechselt, soll nicht tot zurückkommen: das Band hält an.
    Android hängt dabei den Tonzweig ab und weckt ihn nicht von selbst. */
 function tonWecken(){
@@ -1303,25 +1174,14 @@ document.addEventListener('visibilitychange', () => {
   if(document.hidden){ if(STAND.phase === 'spiel') pause(); }
   else tonWecken();
 });
+$('bTon').textContent = 'TON: ' + (SND.an ? 'AN' : 'AUS');
 $('bTon').addEventListener('click', () => tonSchalten(!SND.an));
-$('bNeu').addEventListener('click', () => { neuStart(); STAND.phase='spiel'; zeige(null); });
-$('bNochmal').addEventListener('click', () => { neuStart(); STAND.phase='spiel'; zeige(null); });
-for(const id of ['bRaus','bRaus2'])
+$('bNeu').addEventListener('click', nochmal);
+$('bAgain').addEventListener('click', nochmal);
+for(const id of ['bQuit','bZumTitel'])
   $(id).addEventListener('click', () => location.href = '../index.html');
-
-/* Ladeanzeige: das Modell wiegt drei Megabyte, das darf man sehen. */
-{
-  const f = $('ladefuell'), b = $('bStart');
-  const tick = setInterval(() => {
-    f.style.width = Math.round(clamp(ladeStand,0,1)*100) + '%';
-    if(ladeStand >= 1){
-      clearInterval(tick);
-      b.disabled = false;
-      b.textContent = '▶ BAND ABSPIELEN';
-    }
-  }, 120);
-  if(IS_TOUCH) $('titelHint').textContent = 'LINKS LAUFEN · RECHTS UMSEHEN · KNOPF RENNEN';
-}
+FTB.empfindlichkeit(v => { EMPF = v; });
+FTB.ersteBeruehrung(tonWecken);
 
 /* Prüfhaken für die Messung von außen. */
 window.WI = {
@@ -1340,27 +1200,10 @@ window.WI = {
   mehr(d){ return neueGestalt(d||100); },
   himmelFarbe: () => '#' + himmelMat.uniforms.uOben.value.getHexString(),
   setzMast(x,z){ MAST.x=modW(x); MAST.z=modW(z); mastNachfuehren(); },
-  P, SIE, STAND, IN, GR, ABDRUCK, DURCH, MAST,
+  P, SIE, STAND, IN, GR, ABDRUCK, DURCH, MAST, NACHT, KETTE,
 };
 
 bild();
-
-/* ---------- Empfindlichkeit des Umsehens ----------
-   Ein Regler im Pausenbild, über alle Bänder hinweg gemerkt. */
-{
-  const regler = document.getElementById('empfRegler');
-  const wert   = document.getElementById('empfWert');
-  if(regler){
-    const zeigen = () => { if(wert) wert.textContent = EMPF.toFixed(1).replace('.', ',') + '×'; };
-    regler.value = Math.round(EMPF * 100);
-    zeigen();
-    regler.addEventListener('input', () => {
-      EMPF = clamp(regler.value / 100, 0.3, 2.5);
-      localStorage.setItem('ft_empf', String(EMPF));
-      zeigen();
-    });
-    // Der Regler liegt im Pausenbild; ein Wisch darauf darf nicht umsehen
-    for(const art of ['pointerdown','pointermove','pointerup'])
-      regler.addEventListener(art, e => e.stopPropagation());
-  }
-}
+/* Keine Titelseite, kein Knopf: man kommt an und ist da. Gewartet wird
+   nur auf das Modell — drei Megabyte, und ohne sie stünde da niemand. */
+FTB.bereit(spielStart, () => sieGeladen);

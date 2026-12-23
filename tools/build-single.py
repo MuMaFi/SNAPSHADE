@@ -26,6 +26,8 @@ def main():
 
     html = (QUELLE / 'index.html').read_text(encoding='utf-8')
     spiel = (QUELLE / 'game.js').read_text(encoding='utf-8')
+    band  = (QUELLE / 'band.js').read_text(encoding='utf-8')
+    stil  = (QUELLE / 'band.css').read_text(encoding='utf-8')
     three = (QUELLE / 'lib' / 'three.min.js').read_text(encoding='utf-8')
     gltf  = (QUELLE / 'lib' / 'GLTFLoader.js').read_text(encoding='utf-8')
 
@@ -61,11 +63,13 @@ def main():
                         tabelle + '\n<script>' + three + '</script>')
     html = html.replace('<script src="lib/GLTFLoader.js"></script>',
                         '<script>' + gltf + '</script>')
+    html = html.replace('<link rel="stylesheet" href="band.css">', '<style>' + stil + '</style>')
+    html = html.replace('<script src="band.js"></script>', '<script>' + band + '</script>')
     html = html.replace('<script src="game.js"></script>',
                         '<script>' + spiel + '</script>')
 
-    for rest in ['lib/three.min.js', 'lib/GLTFLoader.js', 'game.js']:
-        if 'src="' + rest + '"' in html:
+    for rest in ['lib/three.min.js', 'lib/GLTFLoader.js', 'game.js', 'band.js', 'band.css']:
+        if '="' + rest + '"' in html:
             raise SystemExit('nicht eingebettet: ' + rest)
 
     ZIEL.parent.mkdir(parents=True, exist_ok=True)

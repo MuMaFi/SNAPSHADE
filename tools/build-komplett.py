@@ -32,7 +32,10 @@ def lies(rel):
 
 def stil_und_koerper(html):
     """Kopfstile und Rumpfmarkup eines Bandes, ohne Skripte und Verweise."""
-    stile = '\n'.join(re.findall(r'<style[^>]*>(.*?)</style>', html, re.S))
+    # Alle Ebenen teilen sich einen Stil; er liegt als eigene Datei vor.
+    if 'band.css">' not in html:
+        raise SystemExit('Seite ohne gemeinsamen Stil')
+    stile = lies('band.css')
     rumpf = re.search(r'<body[^>]*>(.*)</body>', html, re.S).group(1)
     rumpf = re.sub(r'<script.*?</script>', '', rumpf, flags=re.S)
     return stile, rumpf.strip()
@@ -45,16 +48,19 @@ def block(name, quelle):
 def main():
     # ---------- Verweise zwischen den Bändern auf die Adresszeile umbiegen ----------
     spiel0 = lies('game.js') \
-        .replace("location.href = './poolrooms/index.html'", "location.href = '#b1'") \
+        .replace("weiterNach(1, './poolrooms/index.html'", "weiterNach(1, '#b1'") \
         .replace("ziel: './poolrooms/index.html'", "ziel: '#b1'") \
         .replace("ziel: './wiese/index.html'",     "ziel: '#b2'")
     spiel1 = lies('poolrooms/spiel.js') \
-        .replace("location.href = '../wiese/index.html'", "location.href = '#b2'") \
+        .replace("weiterNach(2, '../wiese/index.html'", "weiterNach(2, '#b2'") \
         .replace("location.href = '../index.html'",       "location.href = '#b0'")
     spiel2 = lies('wiese/spiel.js') \
         .replace("location.href = '../index.html'", "location.href = '#b0'") \
         .replace("'./modelle/sirene.glb'", "(window.FT_ASSETS['wiese/modelle/sirene.glb'])")
 
+    for name, text in [('game.js', spiel0), ('poolrooms', spiel1), ('wiese', spiel2)]:
+        if re.search(r"'\.{1,2}/(?:\w+/)?index\.html'", text):
+            raise SystemExit('Verweis auf eine andere Seite übrig in ' + name)
     for name, text, muss in [('game.js', spiel0, "'#b1'"), ('poolrooms', spiel1, "'#b2'"),
                              ('wiese', spiel2, "FT_ASSETS['wiese/modelle/sirene.glb']")]:
         if muss not in text:
@@ -100,6 +106,7 @@ def main():
     bloecke = '\n'.join([
         block('three.min',  lies('lib/three.min.js')),
         block('gltf.alt',   lies('lib/GLTFLoader.js')),
+        block('band',       lies('band.js')),
         block('spiel0',     spiel0),
         block('three.mod',  dreiM),
         block('three.kern', dreiK),
@@ -141,6 +148,7 @@ def main():
   };
   const adresse = (text) => URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
 
+  klassisch(hol('band'));            // was alle Ebenen teilen
   if(wahl === 'b0'){
     klassisch(hol('three.min'));
     klassisch(hol('gltf.alt'));

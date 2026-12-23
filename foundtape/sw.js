@@ -1,14 +1,14 @@
 /* Found Tape — Offline-Cache. Alles liegt lokal, das Spiel läuft ohne Netz. */
-const CACHE = 'foundtape-v10';
+const CACHE = 'foundtape-v11';
 const FILES = [
-  './', './index.html', './game.js', './manifest.webmanifest',
+  './', './index.html', './game.js', './band.js', './band.css', './manifest.webmanifest',
   './lib/three.min.js', './lib/GLTFLoader.js',
   './assets/wall.jpg', './assets/wall2.jpg', './assets/floor.jpg',
   './assets/photo.jpg', './assets/monster.glb',
   './assets/tex/wand_color.jpg', './assets/tex/wand_normal.jpg', './assets/tex/wand_rough.jpg', './assets/tex/boden_color.jpg', './assets/tex/boden_normal.jpg', './assets/tex/boden_rough.jpg',
   './poolrooms/index.html', './poolrooms/spiel.js',
   './wiese/index.html', './wiese/spiel.js', './wiese/modelle/sirene.glb',
-  './heim.js', './lib/three.module.js', './lib/three.core.js',
+  './lib/three.module.js', './lib/three.core.js',
   './lib/jsm/loaders/GLTFLoader.js', './lib/jsm/utils/SkeletonUtils.js',
   './lib/jsm/utils/BufferGeometryUtils.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'
