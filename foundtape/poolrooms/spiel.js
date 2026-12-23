@@ -104,6 +104,7 @@ function wuerfelAb(start){
 }
 
 const DECK = 1.8;                  // Höhe jedes Hallenbodens
+const MAUER_LUFT = 0.10;           // so viel Wasser muss über einer Mauerkrone stehen
 const AUSSEN = 999;
 
 function grundrissBauen(saat){
@@ -235,7 +236,12 @@ function grundrissBauen(saat){
      dritte hinter einer höheren. Die Höhen kommen aus den Pegeln, die
      das Spiel tatsächlich anfährt, nicht aus dem Gefühl. */
   const PEGEL = [1.6, 2.7, 3.8, 4.9];
-  const BRUESTUNG = [0, PEGEL[1] - 0.55 - 0.18, PEGEL[2] - 0.55 - 0.20];
+  /* Die erste Mauer überwindet man watend: nach Schieber I steht das
+     Wasser auf dem Deck nur neunzig Zentimeter hoch, das trägt noch
+     niemanden. Also liegt ihre Krone knapp unter der Oberfläche, und das
+     Wasser hebt einen hinüber (siehe wandTrifft). Über die zweite
+     schwimmt man. */
+  const BRUESTUNG = [0, PEGEL[1] - MAUER_LUFT - 0.05, PEGEL[2] - 0.55 - 0.20];
 
   const weitWeg = RAEUME.map(r => r.nr)
     .filter(n => n !== startRaum.nr)
@@ -279,6 +285,20 @@ function grundrissBauen(saat){
     if(!gefunden) return null;
   }
 
+  /* Lässt sich das in der richtigen Reihenfolge überhaupt schaffen? Die
+     Räume II und III sind bis zu ihrem Pegel zugemauert, und wer dahinter
+     liegt, ist es mit. Steckt Schieber I hinter Mauer II, kann niemand
+     gewinnen — solche Würfe fliegen raus. */
+  function erreichbar(zu){
+    const da = new Set([startRaum.nr]), q = [startRaum.nr];
+    for(let p=0;p<q.length;p++) for(const n of nachbarn[q[p]])
+      if(!da.has(n) && !zu.includes(n)){ da.add(n); q.push(n); }
+    return da;
+  }
+  const [s1, s2, s3] = schieberRaeume.map(r => r.nr);
+  if(!erreichbar([s2, s3]).has(s1)) return null;
+  if(!erreichbar([s3]).has(s2)) return null;
+
   const OEFFNUNGEN = [];
   for(const k of genommen){
     const A = RAEUME[k.a], B = RAEUME[k.b];
@@ -311,7 +331,7 @@ function grundrissBauen(saat){
     if(r.becken){
       /* Eine Leiter an der Beckenkante gegenüber der Rampe. */
       const b = r.becken;
-      if(b.laengs) LEITERN.push({ x: b.x1 - 0.1, z: (b.z0+b.z1)/2, winkel: 0,
+      if(b.laengs) LEITERN.push({ x: b.x1 - 0.1, z: (b.z0+b.z1)/2, winkel: Math.PI,
                                   oben: DECK, unten: b.y });
       else         LEITERN.push({ x: (b.x0+b.x1)/2, z: b.z1 - 0.1, winkel: -Math.PI/2,
                                   oben: DECK, unten: b.y });
@@ -394,7 +414,7 @@ function grundrissBauen(saat){
   return {
     saat, RAEUME, FLICKEN, OEFFNUNGEN, SAEULEN, LEITERN, LICHTER,
     SCHIEBER, LUKE_ORT, SCHILDER,
-    start, startRaum, lukeRaum, schieberRaeume, PEGEL,
+    start, startRaum, lukeRaum, schieberRaeume, nachbarn, PEGEL,
     karte: { x0: xs[0]-2, z0: zs[0]-2, x1: xs[SP]+2, z1: zs[RE]+2 },
   };
 }
@@ -484,12 +504,12 @@ function sperreKasten(cx, cz, hw, hd, y0, y1, winkel){
   SPERREN.push({ cx, cz, hw, hd, co:Math.cos(w), si:Math.sin(w), y0, y1 });
 }
 const DICKE = 0.30;
-function wandStueck(x0,z0, x1,z1, y0,y1, ry0,ry1){
+function wandStueck(x0,z0, x1,z1, y0,y1, ry0,ry1, mauer){
   const dx = x1-x0, dz = z1-z0, l = Math.hypot(dx,dz);
   if(l < 0.02 || ry1-ry0 < 0.05) return;
   WAENDE.push({
     cx:(x0+x1)/2, cz:(z0+z1)/2, hw:l/2, hd:DICKE/2,
-    co:dx/l, si:dz/l, y0, y1, ry0, ry1,
+    co:dx/l, si:dz/l, y0, y1, ry0, ry1, mauer: !!mauer,
   });
 }
 function spanAbzug(a0, a1, loecher){
@@ -527,12 +547,12 @@ const LINIEN = OEFFNUNGEN.filter(o => o.kante).map(o => {
            s0:o.s0, s1:o.s1, sturz:o.sturz, bruestung:o.bruestung };
 });
 const gesehen = new Set();
-function kantenWand(achse, wert, t0, t1, y0, y1, ry0, ry1){
+function kantenWand(achse, wert, t0, t1, y0, y1, ry0, ry1, mauer){
   const k = [achse, wert.toFixed(2), t0.toFixed(2), t1.toFixed(2), y0.toFixed(2), y1.toFixed(2)].join('|');
   if(gesehen.has(k)) return;
   gesehen.add(k);
-  if(achse === 'x') wandStueck(wert, t0, wert, t1, y0, y1, ry0, ry1);
-  else              wandStueck(t0, wert, t1, wert, y0, y1, ry0, ry1);
+  if(achse === 'x') wandStueck(wert, t0, wert, t1, y0, y1, ry0, ry1, mauer);
+  else              wandStueck(t0, wert, t1, wert, y0, y1, ry0, ry1, mauer);
 }
 for(const r of RAEUME){
   if(r.art === 'kreis'){
@@ -576,26 +596,10 @@ for(const r of RAEUME){
       const [ry0, ry1] = beidseits(e.achse, e.wert, s0, s1);
       if(l.sturz < ry1-0.02) kantenWand(e.achse, e.wert, s0, s1, l.sturz, 20, l.sturz, ry1);
       if(l.bruestung !== undefined)
-        kantenWand(e.achse, e.wert, s0, s1, -20, l.bruestung, ry0, l.bruestung);
+        kantenWand(e.achse, e.wert, s0, s1, -20, l.bruestung, ry0, l.bruestung, true);
     }
   }
 }
-/* Räume, die absichtlich ineinanderragen (Gang in die Rotunde, Treppe in
-   die große Halle), dürfen dort keine Wand haben. */
-{
-  const durchlass = [
-    { x0:21.4, z0:9.2,  x1:22.6, z1:12.8 },
-    { x0:21.4, z0:24.8, x1:24.8, z1:28.8 },
-    { x0:10.0, z0:20.6, x1:14.0, z1:21.8 },
-  ];
-  for(let i=WAENDE.length-1;i>=0;i--){
-    const w = WAENDE[i];
-    if(w.y1 < 19) continue;                       // Stürze bleiben stehen
-    for(const d of durchlass)
-      if(w.cx>d.x0 && w.cx<d.x1 && w.cz>d.z0 && w.cz<d.z1){ WAENDE.splice(i,1); break; }
-  }
-}
-
 /* ======================= 3  Oberflächen ======================= */
 /* Poolrooms sind hell. Fast weiße Platten, türkise Mosaikkacheln, ein
    Licht, das von überall und nirgends kommt. Dunkel ist hier nichts. */
@@ -1168,7 +1172,7 @@ function schild(x,y,z, gier, br, ho, zeilen, grund, tinte){
 
 /* ---------- Die drei Schieber ---------- */
 const SCHIEBER = [];
-function schieberBau(nr, x, y, z, gier){
+function schieberBau(nr, x, y, z, gier, raum){
   const gr = new T.Group();
   gr.position.set(x,y,z); gr.rotation.y = gier;
   const flansch = new T.Mesh(entIndex(new T.CylinderGeometry(0.3,0.3,0.16,16)), MAT.rost);
@@ -1194,11 +1198,11 @@ function schieberBau(nr, x, y, z, gier){
      Kasten würde ihn zumauern. Zum Drehen reicht es (Reichweite 2,1 m). */
   sperreKasten(x + Math.sin(gier)*0.22, z + Math.cos(gier)*0.22,
                0.46, 0.24, y - 0.40, y + 0.55, -gier);
-  const s = { nr, gruppe:gr, rad, lampe:rot, offen:false, dreht:0, pos:new T.Vector3(x,y,z), gier };
+  const s = { nr, gruppe:gr, rad, lampe:rot, offen:false, dreht:0, pos:new T.Vector3(x,y,z), gier, raum };
   SCHIEBER.push(s);
   return s;
 }
-for(const sc of PLAN.SCHIEBER) schieberBau(sc.nr, sc.x, sc.y, sc.z, sc.gier);
+for(const sc of PLAN.SCHIEBER) schieberBau(sc.nr, sc.x, sc.y, sc.z, sc.gier, RAUM[sc.raum]);
 
 for(const sd of PLAN.SCHILDER)
   schild(sd.x, sd.y, sd.z, sd.gier, sd.br, sd.ho, sd.zeilen, '#e9e2c9', '#20261f');
@@ -1222,7 +1226,8 @@ const LUKE = { pos:new T.Vector3(PLAN.LUKE_ORT.x, PLAN.LUKE_ORT.y, PLAN.LUKE_ORT
   }
   welt.add(gr);
   LUKE.gruppe = gr; LUKE.rad = rad; LUKE.tuer = tuer;
-  schild(44.7, 7.2, 25.0, -Math.PI/2, 2.0, 1.0, [{t:'NOTAUSSTIEG',gross:true}], '#3f7a4a', '#eaf4ea');
+  schild(LUKE.pos.x + Math.sin(PLAN.LUKE_ORT.gier)*0.02, LUKE.pos.y + 1.62,
+    LUKE.pos.z + Math.cos(PLAN.LUKE_ORT.gier)*0.02, PLAN.LUKE_ORT.gier, 1.1, 0.55, [{t:'NOTAUSSTIEG',gross:true}], '#3f7a4a', '#eaf4ea');
 }
 /* Pegelleiter neben der Luke: man soll sehen, wie weit es noch fehlt */
 {
@@ -1237,7 +1242,10 @@ const LUKE = { pos:new T.Vector3(PLAN.LUKE_ORT.x, PLAN.LUKE_ORT.y, PLAN.LUKE_ORT
   const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace;
   const m = new T.Mesh(new T.PlaneGeometry(0.34, 9),
     nass(new T.MeshStandardMaterial({ map:t, roughness:0.8 })));
-  m.position.set(44.86, 3.5, 27.4); m.rotation.y = -Math.PI/2; welt.add(m);
+  const g2 = PLAN.LUKE_ORT.gier;
+  m.position.set(LUKE.pos.x + Math.cos(g2)*1.35 + Math.sin(g2)*0.02, 4.5 - 1.0,
+                 LUKE.pos.z - Math.sin(g2)*1.35 + Math.cos(g2)*0.02);
+  m.rotation.y = g2; welt.add(m);
 }
 
 /* ---------- Alles verschmelzen ---------- */
@@ -1743,7 +1751,9 @@ const P = {
   laerm: 0,
   halt: { x:PLAN.start.x, z:PLAN.start.z, y:DECK },  // letzter trockener Stand
   tot: 0, tode: 0,
+  auge: DECK + 1.58,                // geglättete Augenhöhe der Kamera
 };
+let mauerT = 0;
 
 /* ---------- Wandraster ----------
    In einem Haus dieser Größe stehen schnell zweihundert Wandstücke in der
@@ -1775,15 +1785,22 @@ function waendeBei(x, z){
 /* Alle Wände und Sperren stehen zu diesem Zeitpunkt: Räume, Säulen,
    Leitern, Schieberräder. Danach kommt nichts mehr dazu. */
 wandRasterBauen();
+let anMauer = null;                // die Mauer, an der man gerade hängt
 function wandTrifft(x, z, fuss, kopf){
   if(bodenBei(x,z) === AUSSEN) return true;
   const nah = waendeBei(x, z);
   if(!nah) return false;
   for(const w of nah){
     if(kopf <= w.y0 || fuss >= w.y1) continue;
+    /* Steht das Wasser über der Mauerkrone, trägt es einen hinüber — im
+       Schwimmen wie im Waten. */
+    if(w.mauer && WASSER.h >= w.y1 + MAUER_LUFT) continue;
     const dx = x-w.cx, dz = z-w.cz;
     const laengs = dx*w.co + dz*w.si, quer = -dx*w.si + dz*w.co;
-    if(Math.abs(laengs) < w.hw+RADIUS && Math.abs(quer) < w.hd+RADIUS) return true;
+    if(Math.abs(laengs) < w.hw+RADIUS && Math.abs(quer) < w.hd+RADIUS){
+      if(w.mauer) anMauer = w;
+      return true;
+    }
   }
   return false;
 }
@@ -1795,7 +1812,12 @@ function darfHin(x, z, modus, fussJetzt){
   if(b === AUSSEN) return false;
   const w = pegelBei(x,z);
   let fuss, kopf;
-  if(modus === 'tauchen'){ fuss = P.tauchY - 0.5; kopf = P.tauchY + 0.22; }
+  if(modus === 'tauchen'){
+    fuss = P.tauchY - 0.5; kopf = P.tauchY + 0.22;
+    /* Ein Beckenrand ist auch unter Wasser eine Wand. Vorher tauchte man
+       in den Beton hinein und stand plötzlich oben auf dem Deck. */
+    if(b - fuss > STUFE) return false;
+  }
   else if(modus === 'schwimmen'){
     if(b > w + 0.32) return false;
     fuss = w - SCHWIMM_UNTER; kopf = w + 0.25;
@@ -1807,6 +1829,24 @@ function darfHin(x, z, modus, fussJetzt){
      dort steht zwar Wasser, aber die Decke liegt bei -1.60. */
   if(kopf > deckeBei(x,z) - 0.05) return false;
   return !wandTrifft(x, z, fuss, kopf);
+}
+/* Wer trotz allem in einer Wand steckt — weil das Wasser ihn hineingehoben
+   oder ein Zustandswechsel ihn anders groß gemacht hat —, wird an die
+   nächste freie Stelle gesetzt. Ohne das ist jeder Schritt verboten, auch
+   der hinaus. */
+function befreien(){
+  if(darfHin(P.x, P.z, P.modus, P.y)) return false;
+  for(let r=0.08; r<3.2; r+=0.08){
+    const n = Math.max(8, Math.ceil(r*14));
+    for(let i=0;i<n;i++){
+      const a = i/n*Math.PI*2, x = P.x + Math.cos(a)*r, z = P.z + Math.sin(a)*r;
+      if(!darfHin(x, z, P.modus, P.y)) continue;
+      P.x = x; P.z = z;
+      return true;
+    }
+  }
+  zumHalt();
+  return true;
 }
 function schiebe(dx, dz, modus){
   const f = P.y;
@@ -1866,11 +1906,14 @@ function spielerSchritt(dt){
     if(tiefe < SCHWIMM_TIEFE){ P.modus = 'gehen'; P.y = b; P.vy = 0; }
     else if(P.taucht && tiefe > 1.75){ P.modus = 'tauchen'; P.tauchY = w - 0.3; }
   }
+  if(P.modus === 'tauchen' && tiefe < 1.2){ P.modus = 'schwimmen'; luftHolen(); }
   if(P.modus === 'tauchen' && !P.taucht && P.tauchY > w - 0.30 && deckeBei(P.x,P.z) > w + 0.2){
     P.modus = 'schwimmen'; luftHolen();
   }
 
   /* --- Bewegung --- */
+  befreien();
+  anMauer = null;
   const sin = Math.sin(P.gier), cos = Math.cos(P.gier);
   if(P.modus === 'tauchen'){
     const cn = Math.cos(P.nick), sn = Math.sin(P.nick);
@@ -1922,6 +1965,16 @@ function spielerSchritt(dt){
     P.bob = P.bob*0.85 + gas*(darfRennen?0.055:0.032)*0.15;
   }
 
+  /* Eine Mauer, die noch zu hoch ist, sagt das auch. Stumm dagegen zu
+     laufen hält jeder für einen Fehler. */
+  mauerT -= dt;
+  if(anMauer && gas > 0.3 && mauerT <= 0 && meldT <= 0){
+    mauerT = 6;
+    melde(WASSER.h < WASSER.ziel - 0.01
+      ? 'ZU HOCH. DAS WASSER STEIGT NOCH.'
+      : 'ZU HOCH. ERST MUSS DAS WASSER STEIGEN — SCHIEBER\u00a0' + naechstesZiel().name + '.', 3.2);
+  }
+
   /* --- Luft --- */
   if(kopfNass()){
     P.luft -= dt;
@@ -1930,8 +1983,13 @@ function spielerSchritt(dt){
     P.luft = Math.min(GR.luft, P.luft + dt*4.2);
   }
 
-  /* --- Sicherer Halt: wo man trocken steht, spult das Band hin zurück --- */
-  if(P.modus === 'gehen' && tiefe < 0.5 && MON.abstand > 7.5){
+  /* --- Sicherer Halt: hierher spult das Band zurück ---
+     Früher zählte nur trockener Boden. Den gibt es nach dem ersten
+     Schieber aber nirgends mehr, und wer spät starb, fing ganz vorn wieder
+     an. Jetzt zählt jede Stelle, an der man ruhig war: stehend sofort,
+     schwimmend, wenn es weit genug weg ist. */
+  if(P.modus !== 'tauchen' && MON.abstand > (P.modus === 'gehen' ? 5 : 9)
+     && darfHin(P.x, P.z, P.modus, P.y)){
     P.halt.x = P.x; P.halt.z = P.z; P.halt.y = P.y;
   }
 
@@ -1951,7 +2009,12 @@ function spielerSchritt(dt){
   const schritt = P.modus === 'gehen'
     ? Math.sin(P.schrittWeg * 6.4) * 0.012 * gas * (IN.run ? 1.8 : 1)
     : 0;
-  const ay = augenHoehe();
+  /* Aus dem Becken aufs Deck sind es fast zwei Meter Augenhöhe, und das
+     in einem einzigen Bild. Die Kamera zieht nach, statt zu springen. */
+  const roh = augenHoehe();
+  if(Math.abs(roh - P.auge) > 3.2) P.auge = roh;
+  P.auge += (roh - P.auge) * (1 - Math.exp(-dt*9));
+  const ay = P.auge;
   camera.position.set(
     P.x + Math.sin(t*0.61)*0.012*stark,
     ay + Math.sin(ZEIT.t*7.4)*P.bob + schritt
@@ -2072,6 +2135,7 @@ const MON = {
   x: 12.0, z: 11.0, y: 0.9, gier: 0,
   wach: false, jagt: 0, weissX: 12, weissZ: 11, weissT: -99,
   abstand: 99, rippelT: 0, tempo: 0,
+  taub: 0,            // so lange hört es nach dem Zurückspulen nichts
   lage: 0,            // 0 = treibt auf dem Bauch, 1 = aufgerichtet
   zustand: 'treibt',  // treibt | richtet | jagt | steht
   wartet: 0, atemT: 0, treibDrift: Math.random()*6.3,
@@ -2227,7 +2291,8 @@ function monSchritt(dt){
 
   /* Hören: der Lärm der Figur reicht so weit, wie sie ihn macht */
   const jagteSchon = MON.jagt > 0;
-  if(P.laerm > MON.abstand * (1/GR.wittert)){
+  MON.taub = Math.max(0, MON.taub - dt);
+  if(MON.taub <= 0 && P.laerm > MON.abstand * (1/GR.wittert)){
     MON.weissX = px; MON.weissZ = pz; MON.weissT = ZEIT.t;
     MON.jagt = Math.max(MON.jagt, 7.0);
     if(!MON.wach){ MON.wach = true; }
@@ -2540,10 +2605,50 @@ function tonSchalten(an){
 
 /* ======================= 10  Schieber, Luke, Pegel ======================= */
 const AUFTRAG = { offen: 0 };
-const SIMS_H = 4.3;
+const LUKEN_PEGEL = PLAN.PEGEL[3];
 
 function offenZahl(){ return SCHIEBER.filter(s => s.offen).length; }
 function wasserZiel(){ return 1.6 + 1.1 * offenZahl(); }
+
+/* ---------- Wohin jetzt? ----------
+   Ein gewürfeltes Haus kann niemand auswendig kennen. Der Pfeil oben zeigt
+   deshalb zum nächsten Ziel — nicht durch die Wand, sondern zur nächsten
+   Tür auf dem Weg dorthin. Zugemauerte Räume umgeht er, solange das
+   Wasser dafür nicht reicht. */
+function naechstesZiel(){
+  for(const s of SCHIEBER) if(!s.offen && !s.dreht)
+    return { name:['I','II','III'][s.nr-1], text:'SCHIEBER ' + ['I','II','III'][s.nr-1], pos:s.pos, raum:s.raum };
+  return { name:'', text:'LUKE', pos:LUKE.pos, raum:PLAN.lukeRaum };
+}
+const _weg = { x:0, z:0, d:0, text:'' };
+function wegweiser(){
+  const z = naechstesZiel();
+  _weg.x = z.pos.x; _weg.z = z.pos.z; _weg.text = z.text;
+  _weg.d = Math.hypot(z.pos.x-P.x, z.pos.z-P.z);
+  const hier = raumBei(P.x, P.z);
+  if(!hier || hier === z.raum) return _weg;
+  /* Rückwärts vom Zielraum aus, damit jeder Raum seine Tür kennt. */
+  const tuer = new Map([[z.raum.id, null]]), q = [z.raum];
+  for(let p=0; p<q.length && !tuer.has(hier.id); p++){
+    for(const o of OEFFNUNGEN){
+      if(o.raum !== q[p].id) continue;
+      if(o.bruestung !== undefined && WASSER.ziel < o.bruestung + MAUER_LUFT) continue;
+      const x = o.kante==='w' ? q[p].x0 : o.kante==='o' ? q[p].x1 : (o.s0+o.s1)/2;
+      const zz = o.kante==='n' ? q[p].z0 : o.kante==='s' ? q[p].z1 : (o.s0+o.s1)/2;
+      /* Auf der anderen Seite derselben Öffnung liegt der Nachbar. */
+      const nx = x + (o.kante==='w' ? -0.5 : o.kante==='o' ? 0.5 : 0);
+      const nz = zz + (o.kante==='n' ? -0.5 : o.kante==='s' ? 0.5 : 0);
+      const nb = raumBei(nx, nz);
+      if(!nb || tuer.has(nb.id)) continue;
+      /* Anvisiert wird ein Punkt hinter der Tür, vom Nachbarn aus gesehen:
+         genau in der Öffnung würde der Pfeil sonst umschlagen. */
+      tuer.set(nb.id, { x:2*x-nx, z:2*zz-nz }); q.push(nb);
+    }
+  }
+  const t = tuer.get(hier.id);
+  if(t){ _weg.x = t.x; _weg.z = t.z; }
+  return _weg;
+}
 
 function blickRichtung(out){
   const cn = Math.cos(P.nick);
@@ -2555,15 +2660,15 @@ function zielObjekt(){
   blickRichtung(_blick);
   let besteAbw = 0.45, treffer = null;
   for(const s of SCHIEBER){
-    if(s.offen || s.dreht) continue;
+    if(s.offen || s.dreht || !inRaum(s.raum, ax, az)) continue;   // nicht durch die Wand
     _zuZiel.set(s.pos.x-ax, s.pos.y-ay, s.pos.z-az);
     const d = _zuZiel.length();
-    if(d > 2.1) continue;
+    if(d > 2.4) continue;
     const abw = _zuZiel.normalize().dot(_blick);
     if(abw > besteAbw){ besteAbw = abw; treffer = { art:'schieber', s }; }
   }
   _zuZiel.set(LUKE.pos.x-ax, LUKE.pos.y-ay, LUKE.pos.z-az);
-  if(_zuZiel.length() < 3.0 && _zuZiel.normalize().dot(_blick) > 0.35)
+  if(inRaum(PLAN.lukeRaum, ax, az) && _zuZiel.length() < 3.0 && _zuZiel.normalize().dot(_blick) > 0.35)
     treffer = { art:'luke' };
   return treffer;
 }
@@ -2595,7 +2700,7 @@ function schieberSchritt(dt){
         const n = offenZahl();
         melde(n < 3
           ? 'SCHIEBER ' + ['I','II','III'][s.nr-1] + ' OFFEN · DAS WASSER STEIGT AUF ' + WASSER.ziel.toFixed(2) + ' m'
-          : 'ALLE DREI OFFEN · DER PEGEL LÄUFT AUF ' + WASSER.ziel.toFixed(2) + ' m — HOCH ZUM SIMS', 5.0);
+          : 'ALLE DREI OFFEN · DER PEGEL LÄUFT AUF ' + WASSER.ziel.toFixed(2) + ' m — SCHWIMM ZUR LUKE', 5.0);
         $('schieberZahl').textContent = n + '/3';
       }
     }
@@ -2621,7 +2726,7 @@ function melde(txt, sek){
 const PEGEL_MAX = 5.6;
 function hudBauen(){
   const m = $('markeLuke');
-  m.style.bottom = (SIMS_H/PEGEL_MAX*100) + '%';
+  m.style.bottom = (LUKEN_PEGEL/PEGEL_MAX*100) + '%';
   const s = $('pegel');
   for(const [h, txt] of [[1.6,'I'],[2.7,'II'],[3.8,'III']]){
     const d = document.createElement('div');
@@ -2649,6 +2754,10 @@ function hudSchritt(dt){
   $('tc').textContent = zeit(S.t);
   $('pegelText').textContent = WASSER.h.toFixed(2);
   $('fuell').style.height = clamp(WASSER.h/PEGEL_MAX*100, 0, 100) + '%';
+  const wg = wegweiser();
+  $('wegText').textContent = wg.text + ' · ' + Math.round(wg.d) + ' m';
+  $('wegPfeil').style.transform = 'rotate(' +
+    (P.gier - Math.atan2(-(wg.x-P.x), -(wg.z-P.z))).toFixed(3) + 'rad)';
   const nass = kopfNass() || P.modus === 'tauchen';
   const lu = $('luft');
   lu.classList.toggle('an', nass || P.luft < GR.luft-0.2);
@@ -2797,9 +2906,11 @@ function neuStart(){
   navBau();
   MON.x = MON_START.x; MON.z = MON_START.z; MON.wach = true; MON.jagt = 0;
   MON.weissX = MON_START.x; MON.weissZ = MON_START.z; MON.abstand = 99;
+  MON.taub = 0; MON.zustand = 'treibt';
+  P.auge = DECK + AUGEN; mauerT = 0;
   S.t = 0; S.tode = 0; S.spulT = 0;
   $('schieberZahl').textContent = '0/3';
-  melde('DAS BECKEN VOR DIR IST TIEF. DA IST ETWAS DRIN.', 4.5);
+  melde('FOLGE DEM PFEIL ZU SCHIEBER I. BLEIB AUS DEN BECKEN — DA IST ETWAS DRIN.', 5.5);
 }
 function spielStart(){
   tonStart();
@@ -2848,12 +2959,38 @@ function ertrinken(){
   knall(1.6, 300, 0.34);
   zurueckspulen('KEINE LUFT MEHR. BAND SPULT ZURÜCK.');
 }
+/* Setzt die Figur auf ihren letzten Halt, in dem Zustand, der bei diesem
+   Pegel dort gilt. */
+function zumHalt(){
+  P.x = P.halt.x; P.z = P.halt.z;
+  P.y = bodenBei(P.x, P.z);
+  P.modus = pegelBei(P.x, P.z) - P.y >= SCHWIMM_TIEFE ? 'schwimmen' : 'gehen';
+  P.vy = 0; P.luft = GR.luft; P.kraft = 1; P.taucht = false;
+  if(!darfHin(P.x, P.z, P.modus, P.y)){
+    P.x = PLAN.start.x; P.z = PLAN.start.z; P.y = DECK;
+    P.modus = WASSER.h - DECK >= SCHWIMM_TIEFE ? 'schwimmen' : 'gehen';
+  }
+}
+/* Es fängt so weit weg wieder an wie möglich, und eine Weile hört es
+   nichts. Vorher saß es immer im selben Becken — lag der Halt daneben,
+   starb man alle vier Sekunden, ohne etwas tun zu können. */
+function monFern(ruhe){
+  let best = MON_START, weit = -1;
+  for(const r of PLAN.RAEUME){
+    const m = r.becken || r;
+    const x = (m.x0+m.x1)/2, z = (m.z0+m.z1)/2;
+    if(WASSER.h - bodenBei(x, z) < MON_MINDESTTIEFE) continue;
+    const d = Math.hypot(x-P.x, z-P.z);
+    if(d > weit){ weit = d; best = { x, z }; }
+  }
+  MON.x = MON.weissX = best.x; MON.z = MON.weissZ = best.z;
+  MON.jagt = 0; MON.zustand = 'treibt'; MON.lage = 0; MON.tempo = 0;
+  MON.abstand = Math.hypot(MON.x-P.x, MON.z-P.z);
+  MON.taub = ruhe;
+}
 function wiederAufsetzen(){
-  P.x = P.halt.x; P.z = P.halt.z; P.y = P.halt.y;
-  P.modus = 'gehen'; P.vy = 0; P.luft = GR.luft; P.kraft = 1;
-  P.taucht = false;
-  MON.jagt = 0; MON.weissX = MON_START.x; MON.weissZ = MON_START.z;
-  MON.x = MON_START.x; MON.z = MON_START.z;
+  zumHalt();
+  monFern(14);
   S.phase = 'spiel'; zeige(null);
 }
 function endBild(titel, text){
@@ -3056,6 +3193,8 @@ $('bZurueck').addEventListener('click', () => zeige(scTitle));
 $('bPlay').addEventListener('click', () => zeige(scBrief));
 scBrief.addEventListener('click', spielStart);
 $('bWeiter').addEventListener('click', weiter);
+$('bHalt').addEventListener('click', () => { if(S.phase !== 'pause') return;
+  zumHalt(); monFern(8); S.phase = 'spiel'; zeige(null); tonWecken(); });
 $('bTon').addEventListener('click', () => tonSchalten(!SND.an));
 $('bNeu').addEventListener('click', () => { neuStart(); S.phase = 'spiel'; zeige(null); });
 $('bNochmal').addEventListener('click', () => { neuStart(); S.phase = 'spiel'; zeige(null); });
@@ -3098,6 +3237,7 @@ window.PR = {
   darfGehen:(x,z,fuss)=>darfHin(x,z,'gehen',fuss),
   darfTauch(x,z,y){ const alt=P.tauchY; P.tauchY=y; const r=darfHin(x,z,'tauchen',P.y); P.tauchY=alt; return r; },
   pegel:(x,z)=>pegelBei(x,z),
+  takt:schritt, nutz:benutzen, weg:wegweiser, befreien, frei:()=>darfHin(P.x,P.z,P.modus,P.y),
   luke:LUKE, schwimmTiefe:SCHWIMM_TIEFE,
   ziel:()=>{ const z = zielObjekt(); return z ? (z.art==='luke'?'luke':'schieber'+z.s.nr) : null; },
   monErreicht(vx, vz, zx, zz){

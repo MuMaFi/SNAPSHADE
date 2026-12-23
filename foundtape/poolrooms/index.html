@@ -32,7 +32,7 @@ canvas{display:block; width:100%; height:100%; touch-action:none}
 /* ---------------- Anzeige ---------------- */
 #hud{position:fixed; inset:0; z-index:8; pointer-events:none; display:none}
 #hud.an{display:block}
-.tc{position:absolute; left:calc(10px + env(safe-area-inset-left,0px));
+.tc{position:absolute; left:calc(106px + env(safe-area-inset-left,0px));
   top:calc(9px + env(safe-area-inset-top,0px)); font-size:12px; letter-spacing:.14em;
   color:#dfeae8; text-shadow:1px 0 0 #c8443a66, -1px 0 0 #3fb8ae66}
 .tc .rec{display:inline-block; width:8px; height:8px; border-radius:50%;
@@ -43,6 +43,11 @@ canvas{display:block; width:100%; height:100%; touch-action:none}
 #auftrag{position:absolute; right:calc(10px + env(safe-area-inset-right,0px));
   top:calc(9px + env(safe-area-inset-top,0px)); text-align:right; font-size:11px;
   letter-spacing:.12em; color:var(--dim)}
+/* Wegweiser: zeigt zur nächsten Tür auf dem Weg, nicht durch die Wand. */
+#weg{display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:7px;
+  font-size:11px; letter-spacing:.08em; color:var(--wasser-hell); white-space:nowrap}
+#wegPfeil{display:block; width:18px; height:18px; flex:none; background:currentColor;
+  clip-path:polygon(50% 0, 92% 100%, 50% 74%, 8% 100%)}
 #auftrag b{display:block; font-size:17px; letter-spacing:.06em; color:var(--wasser-hell);
   font-variant-numeric:tabular-nums}
 
@@ -129,8 +134,8 @@ canvas{display:block; width:100%; height:100%; touch-action:none}
 }
 #bRun.leer::before{ background:conic-gradient(#e0895fcc calc(var(--kraft) * 360deg), #ffffff14 0) }
 #bRun.leer{ opacity:.6 }
-#bMenu{left:calc(12px + env(safe-area-inset-left,0px));
-  top:calc(34px + env(safe-area-inset-top,0px)); width:40px; height:40px; font-size:15px}
+#bMenu{left:calc(54px + env(safe-area-inset-left,0px));
+  top:calc(7px + env(safe-area-inset-top,0px)); width:40px; height:40px; font-size:15px}
 @media (hover:hover) and (pointer:fine){ #steuer.an{display:none} }
 
 /* ---------------- Bildschirme ---------------- */
@@ -186,7 +191,8 @@ canvas{display:block; width:100%; height:100%; touch-action:none}
 <!-- ======================= Anzeige ======================= -->
 <div id="hud">
   <div class="tc"><span class="rec"></span><span id="tc">00:00:00</span></div>
-  <div id="auftrag"><b id="schieberZahl">0/3</b>SCHIEBER OFFEN</div>
+  <div id="auftrag"><b id="schieberZahl">0/3</b>SCHIEBER OFFEN
+    <div id="weg"><i id="wegPfeil"></i><span id="wegText"></span></div></div>
 
   <div id="pegel">
     <div id="pegelWert">PEGEL <b id="pegelText">1.60</b> m</div>
@@ -247,8 +253,8 @@ canvas{display:block; width:100%; height:100%; touch-action:none}
 
 <div class="screen hidden" id="scBrief">
   <h1><small>AUFTRAG</small>DAS WASSER IST DER WEG</h1>
-  <div class="zeile"><b>01</b><span>Der Notausstieg liegt auf dem Sims in der großen Halle — zu hoch, um hinzukommen.</span></div>
-  <div class="zeile"><b>02</b><span>Drei Schieber lassen Wasser herein. Jeder offene Schieber hebt den Pegel. Steht er hoch genug, schwimmst du zum Sims.</span></div>
+  <div class="zeile"><b>01</b><span>Der Notausstieg hängt hoch oben in der Wand. Ohne Wasser kommst du nicht hin.</span></div>
+  <div class="zeile"><b>02</b><span>Drei Schieber lassen Wasser herein. Jeder offene Schieber hebt den Pegel. Über die Mauern kommst du erst, wenn das Wasser hoch genug steht. Der Pfeil oben rechts zeigt den Weg.</span></div>
   <div class="zeile"><b>03</b><span>Sobald du schwimmst, bist du erreichbar. Wo du stehen kannst, kommt es nicht hin.</span></div>
   <p class="hint" style="margin-top:10px">TIPPEN ZUM STARTEN</p>
 </div>
@@ -261,6 +267,7 @@ canvas{display:block; width:100%; height:100%; touch-action:none}
   </div>
   <button class="big" id="bWeiter">WEITER</button>
   <div class="row">
+    <button class="chip" id="bHalt">ICH STECKE FEST</button>
     <button class="chip" id="bTon">TON: AN</button>
     <button class="chip" id="bNeu">NEU STARTEN</button>
     <button class="chip" id="bRaus">ZURÜCK ZUM BAND</button>
